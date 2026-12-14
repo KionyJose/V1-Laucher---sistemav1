@@ -3,12 +3,14 @@
 import 'dart:convert';
 import 'dart:io';
 import '../System/app_storage.dart';
+import 'click_sound_preset.dart';
 
 /// Modelo de configuração do sistema (UI / tema / estilos)
 /// Salva/Carrega como JSON na pasta privada de dados do usuário.
 class ConfigSistema {
   // Exemplo de propriedades de interface
-  String viewType; // 'list' | 'moderno' | 'retro' | 'futurista' (grid: atalho legado)
+  String
+      viewType; // 'list' | 'moderno' | 'retro' | 'futurista' (grid: atalho legado)
   int uiFps; // 0 = Livre (monitor), 30 ou 60 = cadência da UI
   String primaryColorHex; // Ex: '#FF4081'
   String accentColorHex; // Ex: '#FFC107'
@@ -16,28 +18,35 @@ class ConfigSistema {
   double fontSize; // valor base de fonte
   bool darkMode; // tema escuro
   double spacing; // espaçamento geral
-  
+
   // Propriedades de ConfigSistema
   double volume; // Volume do sistema (0.0 - 1.0)
-  double volumeMusicaFuturista; // Volume da música ambiente futurista (0.0 - 1.0)
-  double volumeSomInicioFuturista; // Volume do som ao iniciar um jogo (0.0 - 1.0)
+  double
+      volumeMusicaFuturista; // Volume da música ambiente futurista (0.0 - 1.0)
+  double
+      volumeSomInicioFuturista; // Volume do som ao iniciar um jogo (0.0 - 1.0)
+  double volumeMusicaGta;
+  double volumeClicksGta;
+  bool usarPresetClicks;
+  String somMovimentoPreset;
+  String somCliquePreset;
   int telaInicialTipo; // Tipo de tela inicial
   bool videosTelaPrincipal; // Exibir vídeos na tela principal
   bool cinemaCatalogo; // Aba Cinema: catálogo TMDB (true) ou grade de canais
   bool noticias; // Exibir vídeos no card do game
   bool intro; // Tocar som de introdução
-  
+
   // Sequências de comandos do controle (configuráveis)
   List<String> sequenciaEnter; // SELECT + SELECT + A + A + A
   List<String> sequenciaEspaco; // SELECT + SELECT + Y + Y + Y
-  
+
   // Múltiplas opções para voltar à tela (SELECT ou START)
-  List<String> sequenciaVoltarTela1; // SELECT + SELECT + LB + RB + A  
+  List<String> sequenciaVoltarTela1; // SELECT + SELECT + LB + RB + A
   List<String> sequenciaVoltarTela2; // START + START + LB + RB + A
-  
+
   // Múltiplas opções para ativar mouse (SELECT ou START ou custom)
-  List<String> sequenciaAtivaMouse1; // START + START + LB + RB + Y  
-  List<String> sequenciaAtivaMouse2; // SELECT + SELECT + LB + RB + Y  
+  List<String> sequenciaAtivaMouse1; // START + START + LB + RB + Y
+  List<String> sequenciaAtivaMouse2; // SELECT + SELECT + LB + RB + Y
   List<String> sequenciaAtivaMouseCustom; // [configurável]
 
   ConfigSistema({
@@ -52,6 +61,11 @@ class ConfigSistema {
     required this.volume,
     required this.volumeMusicaFuturista,
     required this.volumeSomInicioFuturista,
+    this.volumeMusicaGta = 0.22,
+    this.volumeClicksGta = 1.0,
+    this.usarPresetClicks = false,
+    this.somMovimentoPreset = 'Sons/SomMovimento.mp3',
+    this.somCliquePreset = 'Sons/SomClick.mp3',
     required this.telaInicialTipo,
     required this.videosTelaPrincipal,
     this.cinemaCatalogo = true,
@@ -101,10 +115,14 @@ class ConfigSistema {
       primaryColorHex: json['primaryColorHex'] ?? '#1E88E5',
       accentColorHex: json['accentColorHex'] ?? '#FFC107',
       buttonStyle: json['buttonStyle'] ?? 'rounded',
-      fontSize: (json['fontSize'] is num) ? (json['fontSize'] as num).toDouble() : 14.0,
+      fontSize: (json['fontSize'] is num)
+          ? (json['fontSize'] as num).toDouble()
+          : 14.0,
       darkMode: json['darkMode'] ?? false,
-      spacing: (json['spacing'] is num) ? (json['spacing'] as num).toDouble() : 8.0,
-      volume: (json['volume'] is num) ? (json['volume'] as num).toDouble() : 0.9,
+      spacing:
+          (json['spacing'] is num) ? (json['spacing'] as num).toDouble() : 8.0,
+      volume:
+          (json['volume'] is num) ? (json['volume'] as num).toDouble() : 0.9,
       volumeMusicaFuturista: (json['volumeMusicaFuturista'] is num)
           ? (json['volumeMusicaFuturista'] as num)
               .toDouble()
@@ -117,31 +135,46 @@ class ConfigSistema {
               .clamp(0.0, 1.0)
               .toDouble()
           : 1.0,
+      volumeMusicaGta: json['volumeMusicaGta'] is num
+          ? (json['volumeMusicaGta'] as num).toDouble().clamp(0.0, 1.0)
+          : 0.22,
+      volumeClicksGta: json['volumeClicksGta'] is num
+          ? (json['volumeClicksGta'] as num).toDouble().clamp(0.0, 1.0)
+          : 1.0,
       telaInicialTipo: json['telaInicialTipo'] ?? 1,
+      usarPresetClicks: json['usarPresetClicks'] == true,
+      somMovimentoPreset: ClickSoundOption.validAsset(
+          json['somMovimentoPreset'] is String
+              ? json['somMovimentoPreset']
+              : null,
+          'Sons/SomMovimento.mp3'),
+      somCliquePreset: ClickSoundOption.validAsset(
+          json['somCliquePreset'] is String ? json['somCliquePreset'] : null,
+          'Sons/SomClick.mp3'),
       videosTelaPrincipal: json['videosTelaPrincipal'] ?? true,
       cinemaCatalogo: json['cinemaCatalogo'] ?? true,
       noticias: json['videosCardGame'] ?? true,
       intro: json['intro'] ?? true,
-      sequenciaEnter: json['sequenciaEnter'] != null 
-          ? List<String>.from(json['sequenciaEnter']) 
+      sequenciaEnter: json['sequenciaEnter'] != null
+          ? List<String>.from(json['sequenciaEnter'])
           : ["SELECT", "SELECT", "2", "2", "2"],
-      sequenciaEspaco: json['sequenciaEspaco'] != null 
-          ? List<String>.from(json['sequenciaEspaco']) 
+      sequenciaEspaco: json['sequenciaEspaco'] != null
+          ? List<String>.from(json['sequenciaEspaco'])
           : ["SELECT", "SELECT", "4", "4", "4"],
-      sequenciaVoltarTela1: json['sequenciaVoltarTela1'] != null 
-          ? List<String>.from(json['sequenciaVoltarTela1']) 
+      sequenciaVoltarTela1: json['sequenciaVoltarTela1'] != null
+          ? List<String>.from(json['sequenciaVoltarTela1'])
           : ["SELECT", "SELECT", "LB", "RB", "2"],
-      sequenciaVoltarTela2: json['sequenciaVoltarTela2'] != null 
-          ? List<String>.from(json['sequenciaVoltarTela2']) 
+      sequenciaVoltarTela2: json['sequenciaVoltarTela2'] != null
+          ? List<String>.from(json['sequenciaVoltarTela2'])
           : ["START", "START", "LB", "RB", "2"],
-      sequenciaAtivaMouse1: json['sequenciaAtivaMouse1'] != null 
-          ? List<String>.from(json['sequenciaAtivaMouse1']) 
+      sequenciaAtivaMouse1: json['sequenciaAtivaMouse1'] != null
+          ? List<String>.from(json['sequenciaAtivaMouse1'])
           : ["START", "START", "LB", "RB", "4"],
-      sequenciaAtivaMouse2: json['sequenciaAtivaMouse2'] != null 
-          ? List<String>.from(json['sequenciaAtivaMouse2']) 
+      sequenciaAtivaMouse2: json['sequenciaAtivaMouse2'] != null
+          ? List<String>.from(json['sequenciaAtivaMouse2'])
           : ["SELECT", "SELECT", "LB", "RB", "4"],
-      sequenciaAtivaMouseCustom: json['sequenciaAtivaMouseCustom'] != null 
-          ? List<String>.from(json['sequenciaAtivaMouseCustom']) 
+      sequenciaAtivaMouseCustom: json['sequenciaAtivaMouseCustom'] != null
+          ? List<String>.from(json['sequenciaAtivaMouseCustom'])
           : ["L3", "R3", "LB", "RB", "4"],
     );
   }
@@ -159,6 +192,11 @@ class ConfigSistema {
       'volume': volume,
       'volumeMusicaFuturista': volumeMusicaFuturista,
       'volumeSomInicioFuturista': volumeSomInicioFuturista,
+      'volumeMusicaGta': volumeMusicaGta,
+      'volumeClicksGta': volumeClicksGta,
+      'usarPresetClicks': usarPresetClicks,
+      'somMovimentoPreset': somMovimentoPreset,
+      'somCliquePreset': somCliquePreset,
       'telaInicialTipo': telaInicialTipo,
       'videosTelaPrincipal': videosTelaPrincipal,
       'cinemaCatalogo': cinemaCatalogo,
@@ -186,6 +224,11 @@ class ConfigSistema {
     double? volume,
     double? volumeMusicaFuturista,
     double? volumeSomInicioFuturista,
+    double? volumeMusicaGta,
+    double? volumeClicksGta,
+    bool? usarPresetClicks,
+    String? somMovimentoPreset,
+    String? somCliquePreset,
     int? telaInicialTipo,
     bool? videosTelaPrincipal,
     bool? cinemaCatalogo,
@@ -213,6 +256,11 @@ class ConfigSistema {
           volumeMusicaFuturista ?? this.volumeMusicaFuturista,
       volumeSomInicioFuturista:
           volumeSomInicioFuturista ?? this.volumeSomInicioFuturista,
+      volumeMusicaGta: volumeMusicaGta ?? this.volumeMusicaGta,
+      volumeClicksGta: volumeClicksGta ?? this.volumeClicksGta,
+      usarPresetClicks: usarPresetClicks ?? this.usarPresetClicks,
+      somMovimentoPreset: somMovimentoPreset ?? this.somMovimentoPreset,
+      somCliquePreset: somCliquePreset ?? this.somCliquePreset,
       telaInicialTipo: telaInicialTipo ?? this.telaInicialTipo,
       videosTelaPrincipal: videosTelaPrincipal ?? this.videosTelaPrincipal,
       cinemaCatalogo: cinemaCatalogo ?? this.cinemaCatalogo,
@@ -224,7 +272,8 @@ class ConfigSistema {
       sequenciaVoltarTela2: sequenciaVoltarTela2 ?? this.sequenciaVoltarTela2,
       sequenciaAtivaMouse1: sequenciaAtivaMouse1 ?? this.sequenciaAtivaMouse1,
       sequenciaAtivaMouse2: sequenciaAtivaMouse2 ?? this.sequenciaAtivaMouse2,
-      sequenciaAtivaMouseCustom: sequenciaAtivaMouseCustom ?? this.sequenciaAtivaMouseCustom,
+      sequenciaAtivaMouseCustom:
+          sequenciaAtivaMouseCustom ?? this.sequenciaAtivaMouseCustom,
     );
   }
 
@@ -295,6 +344,11 @@ class ConfigSistema {
       volume = d.volume;
       volumeMusicaFuturista = d.volumeMusicaFuturista;
       volumeSomInicioFuturista = d.volumeSomInicioFuturista;
+      volumeMusicaGta = d.volumeMusicaGta;
+      volumeClicksGta = d.volumeClicksGta;
+      usarPresetClicks = d.usarPresetClicks;
+      somMovimentoPreset = d.somMovimentoPreset;
+      somCliquePreset = d.somCliquePreset;
       telaInicialTipo = d.telaInicialTipo;
       videosTelaPrincipal = d.videosTelaPrincipal;
       cinemaCatalogo = d.cinemaCatalogo;

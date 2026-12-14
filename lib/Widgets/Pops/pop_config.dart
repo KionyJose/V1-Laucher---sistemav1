@@ -11,6 +11,8 @@ import '../../Interface/ui_frame_binding.dart';
 import '../../Interface/ui_fps_options.dart';
 import '../../Tela/Cinema/tmdb_cine.dart';
 import 'pop_tutorial_tmdb.dart';
+import 'pop_click_sounds.dart';
+import '../../Modelos/click_sound_preset.dart';
 
 class PopConfig {
   /// Mostra que a chave existe sem imprimi-la inteira na tela.
@@ -27,7 +29,7 @@ class PopConfig {
       bool statePop = true;
       String retorno = "";
       // 12: tipo da tela de cinema · 13: chave do TMDB · 14: tutorial
-      int total = 15;
+      int total = 16;
       FocusScopeNode focusScope = FocusScopeNode();
       const slimModeController = SlimModeConfigController();
 
@@ -46,6 +48,12 @@ class PopConfig {
       String chaveTmdbTemp = ChaveTmdb.ler() ?? '';
       final String chaveTmdbOriginal = chaveTmdbTemp;
       bool tutorialAberto = false;
+      bool confirmandoSaida = false;
+      Future<void> Function(Paad)? salvarAoSair;
+      var sonsTemp = ClickSoundPreset(
+          useInterface: !configSistema.usarPresetClicks,
+          movement: configSistema.somMovimentoPreset,
+          click: configSistema.somCliquePreset);
       if (!context.mounted) return "cancelar";
       List<String> sequenciaCustomTemp =
           List.from(configSistema.sequenciaAtivaMouseCustom);
@@ -69,6 +77,26 @@ class PopConfig {
       Future<void> fecharDialog(
           BuildContext context, String resultado, Paad paad,
           {bool delayClick = false}) async {
+        if (resultado == 'cancelar') {
+          if (confirmandoSaida) return;
+          confirmandoSaida = true;
+          tutorialAberto = true;
+          paad.click = '';
+          // O pad também pode chegar durante o build do Consumer.
+          // Só abre outra rota depois que esse quadro terminou.
+          await WidgetsBinding.instance.endOfFrame;
+          if (!context.mounted) return;
+          final salvar = await confirmConfigExit(context);
+          confirmandoSaida = false;
+          tutorialAberto = false;
+          statePop = true;
+          paad.click = '';
+          if (!context.mounted || salvar == null) return;
+          if (salvar) {
+            await salvarAoSair?.call(paad);
+            return;
+          }
+        }
         WidgetsBinding.instance.addPostFrameCallback((_) {
           paad.click = "";
           paad.attTela();
@@ -86,6 +114,9 @@ class PopConfig {
         final previousUiFps = configSistema.uiFps;
         configSistema.uiFps = uiFpsTemp;
         configSistema.volume = volumeTemp;
+        configSistema.usarPresetClicks = !sonsTemp.useInterface;
+        configSistema.somMovimentoPreset = sonsTemp.movement;
+        configSistema.somCliquePreset = sonsTemp.click;
         configSistema.volumeMusicaFuturista = volumeMusicaFuturistaTemp;
         configSistema.volumeSomInicioFuturista =
             volumeSomInicioFuturistaTemp;
@@ -131,6 +162,8 @@ class PopConfig {
         await fecharDialog(context, "salvar", paad, delayClick: true);
 
       }
+
+      salvarAoSair = salvarConfiguracoes;
 
       comandos(BuildContext context, String event, Paad paad) {
         int total = 0;
@@ -184,6 +217,27 @@ class PopConfig {
           await PopTutorialTmdb.abrir(context);
           tutorialAberto = false;
           setStateDialog?.call(() {});
+        });
+      }
+
+      void abrirSons(BuildContext context) {
+        if (tutorialAberto) return;
+        tutorialAberto = true;
+        WidgetsBinding.instance.addPostFrameCallback((_) async {
+          if (!context.mounted) {
+            tutorialAberto = false;
+            return;
+          }
+          final paad = Provider.of<Paad>(context, listen: false);
+          paad.click = '';
+          final result = await showClickSounds(context, sonsTemp);
+          if (result != null) sonsTemp = result;
+          paad.click = '';
+          tutorialAberto = false;
+          if (context.mounted) {
+            focusNodes[15].requestFocus();
+            setStateDialog?.call(() {});
+          }
         });
       }
 
@@ -351,6 +405,10 @@ class PopConfig {
           fecharDialog(context, "cancelar", paad);
         }
         if (event == "2") {
+          if (focusNodes[15].hasFocus) {
+            abrirSons(context);
+            return;
+          }
           if (focusNodes[9].hasFocus) {
             const options = [30, 60, 0];
             uiFpsTemp = options[(options.indexOf(uiFpsTemp) + 1) % options.length];
@@ -550,7 +608,14 @@ class PopConfig {
 
               escutaPad(paad.click, paad);
 
-              return KeyboardListener(
+              return PopScope(
+                canPop: false,
+                onPopInvokedWithResult: (didPop, _) {
+                  if (!didPop && !tutorialAberto) {
+                    fecharDialog(context, 'cancelar', paad);
+                  }
+                },
+                child: KeyboardListener(
                 focusNode: FocusNode(),
                 onKeyEvent: (KeyEvent event) {
                   if (event is KeyDownEvent) {
@@ -614,6 +679,17 @@ class PopConfig {
                                         const SizedBox(height: 20),
 
                                         // Volume
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+                                          child: ListTile(
+                                            focusNode: focusNodes[15],
+                                            leading: const Icon(Icons.touch_app_outlined, color: Colors.white),
+                                            title: const Text('Sons de cliques', style: TextStyle(color: Colors.white)),
+                                            subtitle: Text(sonsTemp.useInterface ? 'Usar sons da interface' : 'Preset global personalizado', style: const TextStyle(color: Colors.white60)),
+                                            trailing: const Icon(Icons.chevron_right, color: Colors.white70),
+                                            onTap: () => abrirSons(context),
+                                          ),
+                                        ),
                                         buildConfigItem(
                                           "Volume",
                                           Row(
@@ -1191,7 +1267,7 @@ class PopConfig {
                     ),
                   );
                 }),
-              );
+              ));
             });
           }).then((value) => retorno = value.toString());
 

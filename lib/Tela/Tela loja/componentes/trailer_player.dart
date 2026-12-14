@@ -6,6 +6,7 @@ import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../../Widgets/youtube_web_playback.dart';
+import '../../../Controllers/video_audio_focus.dart';
 import '../scraps/jogo_detalhes.dart';
 import '../../../Interface/launcher_pad_scope.dart';
 
@@ -28,6 +29,7 @@ class TrailerPlayerState extends State<TrailerPlayer> {
   Player? _player;
   VideoController? _video;
   StreamSubscription<String>? _erros;
+  StreamSubscription<bool>? _playbackActivity;
   bool _carregando = true;
   bool _suspended = false;
   String? _erro;
@@ -153,9 +155,14 @@ class TrailerPlayerState extends State<TrailerPlayer> {
       }
       final player = Player();
       _player = player;
+      VideoAudioFocus.update(this, active: !_suspended);
+      _playbackActivity = player.stream.playing.listen((playing) {
+        if (!_disposing) VideoAudioFocus.update(this, active: playing);
+      });
       _video = VideoController(player);
       _erros = player.stream.error.listen((error) {
         if (mounted && error.isNotEmpty) {
+          VideoAudioFocus.update(this, active: false);
           _refresh(
               () => _erro = 'Não foi possível reproduzir este trailer no app.');
         }
@@ -165,6 +172,7 @@ class TrailerPlayerState extends State<TrailerPlayer> {
           .timeout(const Duration(seconds: 20));
       if (mounted) _refresh(() => _carregando = false);
     } catch (_) {
+      VideoAudioFocus.update(this, active: false);
       if (mounted) {
         _refresh(() {
           _carregando = false;
@@ -191,6 +199,8 @@ class TrailerPlayerState extends State<TrailerPlayer> {
   @override
   void dispose() {
     _disposing = true;
+    VideoAudioFocus.update(this, active: false);
+    _playbackActivity?.cancel();
     _viewRevision.dispose();
     _webPlayback?.removeListener(_webChanged);
     _webPlayback?.dispose();

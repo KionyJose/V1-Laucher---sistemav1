@@ -33,6 +33,7 @@ import '../../Modelos/IconeInicial.dart';
 import '../SeletorImagens/SeletorImagens.dart';
 import '../../Widgets/Pops/Pops.dart';
 import '../../Interface/launcher_routes.dart';
+import '../../Interface/game_launch_overlay.dart';
 import '../../Interface/futuristic_game_feed.dart';
 import '../../Downloads/downloads_tela.dart';
 import '../../Downloads/installed_game_library.dart';
@@ -91,6 +92,7 @@ class PrincipalCtrl with ChangeNotifier{
       ? SonsSistema.futuristicMove() : SonsSistema.slimMove();
   bool _slimOpening = false;
   Future<void> Function()? abrirDetalhesFuturista;
+  VoidCallback? restaurarFocoGta;
   bool _slimMenuOpen = false;
   late BuildContext ctx;
   attTela() {
@@ -414,6 +416,10 @@ class PrincipalCtrl with ChangeNotifier{
 
   void focarCategoriaSlim({bool barra = false, bool playSound = false}) {
     if (_disposed || !telaIniciada || interfaceChanging) return;
+    if (gtaViMode) {
+      restaurarFocoGta?.call();
+      return;
+    }
     if (!barra && selectedIndexAbaGuias == 1 &&
         cinemaRestaurarFoco != null) {
       restaurarFocoCinema();
@@ -665,8 +671,10 @@ class PrincipalCtrl with ChangeNotifier{
     telaIniciada = true;
     showNewImage = true;
     stateTela = true;
-    keyboradEscutaNode.requestFocus();
-    focusNodeIcones[0].requestFocus();
+    if (!gtaViMode) {
+      keyboradEscutaNode.requestFocus();
+      focusNodeIcones[0].requestFocus();
+    }
     home = false;
     load = false;
     attTela();   
@@ -1282,6 +1290,7 @@ class PrincipalCtrl with ChangeNotifier{
     stateTela = false;
     final jogo = listIconsInicial[selectedIndexIcone];
     Future<void>? folhaDeCarga;
+    GameLaunchOverlay? animacaoDeEntrada;
 
     try {
       if (transversalMode) {
@@ -1293,7 +1302,12 @@ class PrincipalCtrl with ChangeNotifier{
       //    apertando A ou B na própria folha. Fechá-la junto com a abertura
       //    do jogo tirava essa decisão dele.
       if (apresentarInicializacao == null) {
-        folhaDeCarga = Pops().carregandoGames(ctx, 'Entrando no game...');
+        if (!slimMode && !gtaViMode && !futuristicMode) {
+          animacaoDeEntrada = GameLaunchOverlay.show(ctx, name: jogo.nome);
+          folhaDeCarga = animacaoDeEntrada.completed;
+        } else {
+          folhaDeCarga = Pops().carregandoGames(ctx, 'Entrando no game...');
+        }
       }
       final abriuAnimacao = DateTime.now();
 
@@ -1305,16 +1319,20 @@ class PrincipalCtrl with ChangeNotifier{
       cardGamesGrid && cardInf ? focusNodeCardInf[selectedIndexCardInfo].requestFocus() : focusNodeIcones[selectedIndexIcone].requestFocus();
       attTela();
 
-      // 2. Desconta o que a preparação já consumiu do intervalo de um segundo
-      //    desde a animação aparecer, sem acrescentar outra espera completa
-      //    depois do trabalho de bastidor.
-      final restante =
-          esperaAntesDoJogo - DateTime.now().difference(abriuAnimacao);
-      if (restante > Duration.zero) await Future.delayed(restante);
+      // 2. O novo load permanece visível por dois segundos a partir do Lottie
+      //    carregado. Os modos com apresentação própria mantêm seu intervalo.
+      if (animacaoDeEntrada != null) {
+        await animacaoDeEntrada.waitBeforeGame();
+      } else {
+        final restante =
+            esperaAntesDoJogo - DateTime.now().difference(abriuAnimacao);
+        if (restante > Duration.zero) await Future.delayed(restante);
+      }
 
       // 3. Só então o jogo sobe.
       await db.openGameFile(jogo.local, throwOnError: reportErrors,
           arguments: jogo.arguments, workingDirectory: jogo.workingDirectory);
+      animacaoDeEntrada?.markStarted();
 
       // 4. E aqui a espera é do jogador: a folha (ou a tela futurista) só sai
       //    quando ele mandar sair. O launcher fica parado atrás do jogo até
@@ -1333,6 +1351,7 @@ class PrincipalCtrl with ChangeNotifier{
       await _liberarSistema();
       if (reportErrors) rethrow;
     } finally {
+      await animacaoDeEntrada?.dispose();
       _entrandoNoJogo = false;
     }
   }
@@ -1359,12 +1378,16 @@ class PrincipalCtrl with ChangeNotifier{
     // mexer aqui desmonta a árvore que ela acabou de montar.
     if (!interfaceChanging) {
       cardInf = false;
-      focusScopeIcones.requestFocus();
-      focusScope = focusScopeIcones;
-      if (focusNodeIcones.isNotEmpty) {
-        selectedIndexIcone =
-            selectedIndexIcone.clamp(0, focusNodeIcones.length - 1);
-        focusNodeIcones[selectedIndexIcone].requestFocus();
+      if (gtaViMode) {
+        restaurarFocoGta?.call();
+      } else {
+        focusScopeIcones.requestFocus();
+        focusScope = focusScopeIcones;
+        if (focusNodeIcones.isNotEmpty) {
+          selectedIndexIcone =
+              selectedIndexIcone.clamp(0, focusNodeIcones.length - 1);
+          focusNodeIcones[selectedIndexIcone].requestFocus();
+        }
       }
     }
     // Reativar os eventos por último evita que um clique atrasado da mesma

@@ -3,6 +3,7 @@
 import 'package:flutter/material.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import '../Controllers/video_audio_focus.dart';
 
 class MediaKitVideo extends StatefulWidget {
   const MediaKitVideo({
@@ -30,6 +31,7 @@ class _MediaKitVideoState extends State<MediaKitVideo> {
   late final Player player;
   late final VideoController controller;
   bool _isInitialized = false;
+  bool _disposed = false;
 
   @override
   void initState() {
@@ -40,6 +42,7 @@ class _MediaKitVideoState extends State<MediaKitVideo> {
   Future<void> _initializePlayer() async {
     try {
       player = Player();
+      VideoAudioFocus.update(this, active: true);
       controller = VideoController(player);
 
       // Escuta eventos do player
@@ -56,6 +59,8 @@ class _MediaKitVideoState extends State<MediaKitVideo> {
       });
 
       player.stream.playing.listen((playing) {
+        if (_disposed) return;
+        VideoAudioFocus.update(this, active: playing || !_isInitialized);
         if (widget.onPlayingChanged != null) {
           widget.onPlayingChanged!(playing);
         }
@@ -68,6 +73,8 @@ class _MediaKitVideoState extends State<MediaKitVideo> {
       });
 
       player.stream.error.listen((error) {
+        if (_disposed) return;
+        if (error.isNotEmpty) VideoAudioFocus.update(this, active: false);
         if (widget.onError != null && error.isNotEmpty) {
           widget.onError!(error);
         }
@@ -75,6 +82,8 @@ class _MediaKitVideoState extends State<MediaKitVideo> {
 
       // Abre o vídeo do YouTube
       await player.open(Media(widget.url));
+      if (_disposed) return;
+      VideoAudioFocus.update(this, active: player.state.playing);
 
       if (mounted) {
         setState(() {
@@ -82,6 +91,7 @@ class _MediaKitVideoState extends State<MediaKitVideo> {
         });
       }
     } catch (e) {
+      VideoAudioFocus.update(this, active: false);
       debugPrint('Erro ao inicializar player: $e');
       if (widget.onError != null) {
         widget.onError!(e.toString());
@@ -91,6 +101,8 @@ class _MediaKitVideoState extends State<MediaKitVideo> {
 
   @override
   void dispose() {
+    _disposed = true;
+    VideoAudioFocus.update(this, active: false);
     player.dispose();
     super.dispose();
   }

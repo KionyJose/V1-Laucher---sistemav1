@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import '../Controllers/video_audio_focus.dart';
 
 /// Reprodução oficial do YouTube; os comandos continuam pertencendo ao launcher.
 class YoutubeWebPlayback extends ChangeNotifier {
@@ -61,10 +62,15 @@ class YoutubeWebPlayback extends ChangeNotifier {
   }
 
   void _notify() {
+    _syncAudioFocus();
     if (!_disposed) notifyListeners();
   }
 
+  void _syncAudioFocus() => VideoAudioFocus.update(this,
+      active: !_disposed && error == null && _wantsPlay && !completed);
+
   Future<void> initialize() async {
+    _syncAudioFocus();
     try {
       if (!RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(videoId)) {
         throw const FormatException('ID de vídeo inválido');
@@ -225,11 +231,14 @@ setInterval(function(){
 
   void play() {
     _wantsPlay = true;
+    completed = false;
+    _syncAudioFocus();
     unawaited(_js('player.playVideo();'));
   }
 
   void pause() {
     _wantsPlay = false;
+    _syncAudioFocus();
     unawaited(_js('player.pauseVideo();'));
   }
 
@@ -286,6 +295,7 @@ setInterval(function(){
   @override
   void dispose() {
     _disposed = true;
+    _syncAudioFocus();
     _timeout?.cancel();
     unawaited(_release());
     super.dispose();

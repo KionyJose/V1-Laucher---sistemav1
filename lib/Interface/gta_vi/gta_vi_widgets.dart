@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../Controllers/SonsSistema.dart';
 
 const gtaPink = Color(0xFFFF8FBD);
 const gtaCream = Color(0xFFFFF3E5);
@@ -75,7 +76,15 @@ class _GtaViButtonState extends State<GtaViButton> {
               setState(() => _focused = focused);
               widget.onFocusChange?.call(focused);
             },
-            onPressed: widget.onPressed,
+            onHover: (hovering) {
+              if (hovering && widget.onPressed != null) SonsSistema.gtaMove();
+            },
+            onPressed: widget.onPressed == null
+                ? null
+                : () {
+                    SonsSistema.gtaOpen();
+                    widget.onPressed!();
+                  },
             style: ButtonStyle(
               padding: WidgetStatePropertyAll(widget.padding),
               foregroundColor: const WidgetStatePropertyAll(gtaCream),

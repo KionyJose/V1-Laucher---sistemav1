@@ -1,15 +1,18 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../../Tela/Tela Principal/PrincipalCtrl.dart';
+import '../../Controllers/video_audio_focus.dart';
 import '../../Widgets/launcher_window_controls.dart';
 import '../../System/game_discovery/game_artwork_service.dart';
 import '../../System/game_discovery/installed_game_discovery.dart';
 import '../launcher_pad_scope.dart';
+import '../futuristic_artwork.dart';
 import 'gta_vi_backdrop.dart';
 import 'gta_vi_content.dart';
 import 'gta_vi_widgets.dart';
@@ -17,6 +20,7 @@ import 'gta_vi_app_icon.dart';
 import 'gta_vi_previews.dart';
 import 'gta_vi_media_card.dart';
 import 'gta_vi_launch.dart';
+import 'gta_vi_audio.dart';
 
 class GtaViBody extends StatefulWidget {
   const GtaViBody({super.key, required this.ctrl});
@@ -36,19 +40,26 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
     'Notícias'
   ];
   final _primaryAction = FocusNode();
+  final _focusRoot = FocusScopeNode(debugLabel: 'GTA interface');
+  final _gameBackground = ValueNotifier<String?>(null);
+  final _random = Random();
+  final _sceneQueue = <int>[];
+  bool _routeWasCurrent = false, _restoreFocus = true;
+  bool _focusScheduled = false;
   final _tabsScroll = ScrollController();
   final _tabKeys = List.generate(_tabs.length, (_) => GlobalKey());
   final _previews = GlobalKey<GtaViPreviewsState>();
   final _motion = ValueNotifier(Offset.zero);
   final _gamesScroll = ScrollController();
   final _discovery = InstalledGameDiscovery();
+  final _audio = GtaViAudio();
+  Timer? _audioTimer;
   late final _artwork = GameArtworkService(_discovery);
   int _gameFocusRevision = 0;
   final _contentKeys = [
     GlobalKey<GtaViContentState>(),
     GlobalKey<GtaViContentState>()
   ];
-  Timer? _sceneTimer;
   int _section = 0, _scene = 0;
   bool _busy = false, _foreground = true;
   PrincipalCtrl get ctrl => widget.ctrl;
@@ -61,25 +72,35 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
   @override
   void initState() {
     super.initState();
-    _section = ctrl.selectedIndexAbaGuias.clamp(0, 3);
+    _section = 0;
+    ctrl.selectedIndexAbaGuias = 0;
+    ctrl.restaurarFocoGta = _restoreFromLauncher;
+    _scene = _pickScene();
+    FocusManager.instance.addListener(_updateGameBackground);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusSection();
     });
     if (Platform.isWindows) windowManager.addListener(this);
-    _sceneTimer = Timer.periodic(const Duration(seconds: 24), (_) {
-      if (!mounted ||
-          !_active ||
-          _section != 0 ||
-          MediaQuery.disableAnimationsOf(context)) {
-        return;
+    VideoAudioFocus.blocked.addListener(_syncAudio);
+    _audioTimer = Timer.periodic(const Duration(milliseconds: 200), (_) {
+      if (mounted) {
+        _syncAudio();
+        _maintainFocus();
       }
-      _nextScene();
     });
   }
 
   @override
   void dispose() {
-    _sceneTimer?.cancel();
+    if (ctrl.restaurarFocoGta == _restoreFromLauncher) {
+      ctrl.restaurarFocoGta = null;
+    }
+    FocusManager.instance.removeListener(_updateGameBackground);
+    _focusRoot.dispose();
+    _gameBackground.dispose();
+    VideoAudioFocus.blocked.removeListener(_syncAudio);
+    _audioTimer?.cancel();
+    unawaited(_audio.dispose());
     if (Platform.isWindows) windowManager.removeListener(this);
     _primaryAction.dispose();
     _tabsScroll.dispose();
@@ -93,22 +114,89 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
   @override
   void onWindowFocus() {
     if (mounted) setState(() => _foreground = true);
+    _restoreFocus = true;
+    if (mounted) _syncAudio();
   }
 
   @override
   void onWindowBlur() {
     if (mounted) setState(() => _foreground = false);
+    if (mounted) _syncAudio();
   }
 
-  void _nextScene() =>
-      setState(() => _scene = (_scene + 1) % GtaViScene.values.length);
+  void _syncAudio() => _audio.sync(
+      active: _active && ctrl.stateTela && !ctrl.gameIniciado);
+
+  int _pickScene() {
+    if (_sceneQueue.isEmpty) {
+      _sceneQueue.addAll(
+          List.generate(GtaViScene.values.length, (i) => i)..shuffle(_random));
+      if (_sceneQueue.length > 1 && _sceneQueue.last == _scene) {
+        final first = _sceneQueue.first;
+        _sceneQueue[0] = _sceneQueue.last;
+        _sceneQueue[_sceneQueue.length - 1] = first;
+      }
+    }
+    return _sceneQueue.removeLast();
+  }
+
+  void _nextScene() => setState(() => _scene = _pickScene());
+
+  void _updateGameBackground() {
+    if (!mounted) return;
+    final libraryFocused =
+        _focusRoot.hasFocus && ctrl.focusScopeIcones.hasFocus && !_busy;
+    final games = ctrl.listIconsInicial;
+    _gameBackground.value = libraryFocused && games.isNotEmpty
+        ? games[ctrl.selectedIndexIcone.clamp(0, games.length - 1)].imgStr
+        : null;
+  }
+
+  void _maintainFocus() {
+    final current = ModalRoute.of(context)?.isCurrent ?? false;
+    if (!current) {
+      _routeWasCurrent = false;
+      return;
+    }
+    if (!_active || !ctrl.stateTela || ctrl.gameIniciado) return;
+    final primary = FocusManager.instance.primaryFocus;
+    final hasTarget =
+        _focusRoot.hasFocus && primary != null && primary is! FocusScopeNode;
+    if (_routeWasCurrent && !_restoreFocus && hasTarget) return;
+    if (_focusScheduled) return;
+    _focusScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _focusScheduled = false;
+      if (!mounted || !_active || !ctrl.stateTela) return;
+      _routeWasCurrent = true;
+      _restoreFocus = false;
+      _focusSection();
+    });
+    WidgetsBinding.instance.ensureVisualUpdate();
+  }
+
+  // A entrada e o retorno do launcher também passam pelo controlador comum.
+  // No GTA, esse caminho deve apontar aos destaques, e não à biblioteca.
+  void _restoreFromLauncher() {
+    if (!mounted) return;
+    _restoreFocus = true;
+    _maintainFocus();
+  }
 
   void _showSection(int section) {
-    if (_busy || ctrl.mouseBloqueado) return;
+    if (_busy || ctrl.mouseBloqueado || section == _section) return;
+    final direction = (_section == _tabs.length - 1 && section == 0)
+        ? 1.0
+        : (_section == 0 && section == _tabs.length - 1)
+            ? -1.0
+            : (section - _section).sign.toDouble();
     ++_gameFocusRevision;
-    setState(() => _section = section);
+    _gameBackground.value = null;
+    setState(() {
+      _section = section;
+      _scene = _pickScene();
+    });
     ctrl.selectedIndexAbaGuias = section < 4 ? section : 0;
-    _motion.value = Offset.zero;
     final revision = _gameFocusRevision;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _section == section && revision == _gameFocusRevision) {
@@ -121,13 +209,24 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
                       MediaQuery.disableAnimationsOf(context) ? 0 : 160)));
         }
         _focusSection();
+        _motion.value += Offset(direction, 0);
       }
     });
   }
 
   void _collapse() => _showSection(0);
 
+  Future<void> _openNewsSource(String url) async {
+    await ctrl.sairDaTelaMedia(url, 'Lendo notícias de GTA VI.');
+  }
+
   void _focusSection({bool results = false}) {
+    if (_section == 0) {
+      ++_gameFocusRevision;
+      _gameBackground.value = null;
+      _previews.currentState?.focusVideos();
+      return;
+    }
     if (_section >= 4) {
       _contentKeys[_section - 4]
           .currentState
@@ -200,14 +299,10 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
       return true;
     }
     if (command == '3') {
-      final content =
-          _section >= 4 ? _contentKeys[_section - 4].currentState : null;
-      if (!(content?.back() ?? false)) {
-        if (_section != 0) {
-          _collapse();
-        } else {
-          _focusGame(ctrl.selectedIndexIcone, enter: true);
-        }
+      if (_section != 0) {
+        _collapse();
+      } else {
+        _focusSection();
       }
       return true;
     }
@@ -215,7 +310,7 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
   }
 
   void _focusGame(int requested, {bool enter = false}) {
-    if (ctrl.listIconsInicial.isEmpty) return;
+    if (_section >= 4 || ctrl.listIconsInicial.isEmpty) return;
     final index = requested.clamp(0, ctrl.listIconsInicial.length - 1);
     final revision = ++_gameFocusRevision;
     _selectGame(index);
@@ -234,6 +329,7 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
           _active &&
           (enter || ctrl.focusScopeIcones.hasFocus) &&
           revision == _gameFocusRevision &&
+          _section < 4 &&
           index < ctrl.focusNodeIcones.length) {
         ctrl.focusNodeIcones[index].requestFocus();
       }
@@ -250,16 +346,12 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
     ctrl.selectedIndexIcone = index;
     ctrl.selectedIndexAbaGuias = 0;
     ctrl.imgFundoStr = ctrl.listIconsInicial[index].imgStr;
-    _motion.value = Offset(
-        ctrl.listIconsInicial.length < 2
-            ? 0
-            : (index / (ctrl.listIconsInicial.length - 1)) * 2 - 1,
-        .15);
     ctrl.attTela();
+    _updateGameBackground();
   }
 
   Future<void> _launch(int index) async {
-    if (_busy || ctrl.mouseBloqueado) return;
+    if (_busy || ctrl.mouseBloqueado || _section >= 4) return;
     _selectGame(index);
     if (index < 0 || index >= ctrl.listIconsInicial.length) return;
     final game = ctrl.listIconsInicial[index];
@@ -319,7 +411,16 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
       if (route.isCurrent) await returnToLauncher();
       await route.completed;
       ready.dispose();
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _section = 0;
+        });
+        ctrl.selectedIndexAbaGuias = 0;
+        _gameBackground.value = null;
+        _restoreFocus = true;
+        _maintainFocus();
+      }
     }
   }
 
@@ -345,36 +446,49 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
   }
 
   Widget _header() => Padding(
-        padding:
-            const EdgeInsets.only(left: 26, right: 260, top: 18, bottom: 8),
+        padding: EdgeInsets.fromLTRB(
+            26,
+            (MediaQuery.sizeOf(context).height * .0432 + 12).clamp(30.0, 60.0),
+            26,
+            8),
         child: ExcludeFocus(
             child: SizedBox(
                 height: 48,
-                child: SingleChildScrollView(
-                  controller: _tabsScroll,
-                  scrollDirection: Axis.horizontal,
-                  child: Row(children: [
-                    for (var index = 0; index < _tabs.length; index++) ...[
-                      GtaViButton(
-                          key: _tabKeys[index],
-                          selected: _section == index,
-                          onPressed: () => _showSection(index),
-                          child: Text(_tabs[index],
-                              style: const TextStyle(
-                                  fontWeight: FontWeight.w700))),
-                      const SizedBox(width: 8),
-                    ],
-                    GtaViButton(
-                        onPressed: () => ctrl.btnMais(),
-                        child: const Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(Icons.tune_rounded, size: 18),
-                              SizedBox(width: 8),
-                              Text('Menu'),
-                            ])),
-                  ]),
-                ))),
+                child: LayoutBuilder(
+                    builder: (_, bounds) => SingleChildScrollView(
+                          controller: _tabsScroll,
+                          scrollDirection: Axis.horizontal,
+                          child: ConstrainedBox(
+                              constraints:
+                                  BoxConstraints(minWidth: bounds.maxWidth),
+                              child: Row(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    for (var index = 0;
+                                        index < _tabs.length;
+                                        index++) ...[
+                                      GtaViButton(
+                                          key: _tabKeys[index],
+                                          selected: _section == index,
+                                          onPressed: () => _showSection(index),
+                                          child: Text(_tabs[index],
+                                              style: const TextStyle(
+                                                  fontWeight:
+                                                      FontWeight.w700))),
+                                      const SizedBox(width: 8),
+                                    ],
+                                    GtaViButton(
+                                        onPressed: () => ctrl.btnMais(),
+                                        child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(Icons.tune_rounded,
+                                                  size: 18),
+                                              SizedBox(width: 8),
+                                              Text('Menu'),
+                                            ])),
+                                  ])),
+                        )))),
       );
 
   Widget _hero(double width) {
@@ -447,7 +561,8 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
                       key: _previews,
                       active: _active,
                       onVideos: () => _showSection(4),
-                      onNews: () => _showSection(5))),
+                      onNews: () => _showSection(5),
+                      onOpenSource: _openNewsSource)),
               const SizedBox(height: 6),
             ]));
   }
@@ -501,6 +616,9 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
                           itemBuilder: (_, index) => GtaViMediaCard(
                               name: names[index],
                               image: images[index],
+                              fit: _section == 3
+                                  ? BoxFit.scaleDown
+                                  : BoxFit.cover,
                               focusNode:
                                   index < nodes.length ? nodes[index] : null,
                               onPressed: () => _openMedia(index))))),
@@ -588,86 +706,114 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
                         }))),
       ]));
 
-  @override
-  Widget build(BuildContext context) => LauncherPadScope(
-      enabled: !ctrl.mouseBloqueado && !_busy,
-      onCommand: _command,
-      child: Focus(
-          canRequestFocus: false,
-          skipTraversal: true,
-          onKeyEvent: (_, event) {
-            final command = event.logicalKey == LogicalKeyboardKey.keyQ
-                ? 'LB'
-                : event.logicalKey == LogicalKeyboardKey.keyE
-                    ? 'RB'
-                    : null;
-            if (command == null) return KeyEventResult.ignored;
-            if (event is KeyDownEvent) _command(command);
-            return KeyEventResult.handled;
-          },
-          child: Stack(fit: StackFit.expand, children: [
-            RepaintBoundary(
-                child: ValueListenableBuilder<Offset>(
+  Widget _backdrop() => RepaintBoundary(
+      child: ValueListenableBuilder<String?>(
+          valueListenable: _gameBackground,
+          builder: (_, image, __) => Stack(fit: StackFit.expand, children: [
+                ValueListenableBuilder<Offset>(
                     valueListenable: _motion,
                     builder: (_, __, ___) => GtaViBackdrop(
                         scene: _scene,
                         motion: _motion,
-                        enabled: _active && _section == 0))),
-            const IgnorePointer(
-                child: DecoratedBox(
-                    decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                            begin: Alignment.centerLeft,
-                            end: Alignment.centerRight,
-                            colors: [
-                  Color(0x9A312B52),
-                  Color(0x284D315B),
-                  Color(0x003F3155)
-                ],
-                            stops: [
-                  0,
-                  .5,
-                  1
-                ])))),
-            LayoutBuilder(
-                builder: (context, bounds) => Column(children: [
-                      _header(),
-                      Expanded(
-                          child: Padding(
-                              padding: const EdgeInsets.fromLTRB(36, 4, 36, 12),
-                              child: TweenAnimationBuilder<double>(
-                                  key: ValueKey(_section),
-                                  tween: Tween(begin: 0, end: 1),
-                                  duration: Duration(
-                                      milliseconds:
-                                          MediaQuery.disableAnimationsOf(
-                                                  context)
-                                              ? 0
-                                              : 340),
-                                  builder: (_, opacity, child) =>
-                                      Opacity(opacity: opacity, child: child),
-                                  child: SizedBox.expand(
-                                      child: _section == 0
-                                          ? _hero(bounds.maxWidth)
-                                          : _section < 4
-                                              ? _media()
-                                              : GtaViContent(
-                                                  key: _contentKeys[
-                                                      _section - 4],
-                                                  news: _section == 5,
-                                                  active: _active,
-                                                  onClose: _collapse,
-                                                  onLibraryFocus: () =>
-                                                      _focusGame(
-                                                          ctrl.selectedIndexIcone,
-                                                          enter: true),
-                                                  onOpenSource: (url) async {
-                                                    await ctrl.sairDaTelaMedia(
-                                                        url,
-                                                        'Lendo notícias de GTA VI.');
-                                                  }))))),
-                      _library(100),
-                    ])),
-            const LauncherWindowControls(transparent: true),
-          ])));
+                        enabled: _active && image == null)),
+                IgnorePointer(
+                    child: AnimatedSwitcher(
+                        duration: Duration(
+                            milliseconds:
+                                MediaQuery.disableAnimationsOf(context)
+                                    ? 0
+                                    : 650),
+                        switchInCurve: Curves.easeOutCubic,
+                        switchOutCurve: Curves.easeOutCubic,
+                        child: image == null || image.isEmpty
+                            ? const SizedBox.expand(key: ValueKey('gta-scene'))
+                            : SizedBox.expand(
+                                key: ValueKey(image),
+                                child: FuturisticArtwork(image: image)))),
+              ])));
+
+  @override
+  Widget build(BuildContext context) => FocusScope(
+      node: _focusRoot,
+      child: LauncherPadScope(
+          enabled: !ctrl.mouseBloqueado && !_busy,
+          onCommand: _command,
+          child: Focus(
+              canRequestFocus: false,
+              skipTraversal: true,
+              onKeyEvent: (_, event) {
+                final command = event.logicalKey == LogicalKeyboardKey.keyQ
+                    ? 'LB'
+                    : event.logicalKey == LogicalKeyboardKey.keyE
+                        ? 'RB'
+                        : null;
+                if (command == null) return KeyEventResult.ignored;
+                if (event is KeyDownEvent) _command(command);
+                return KeyEventResult.handled;
+              },
+              child: Stack(fit: StackFit.expand, children: [
+                _backdrop(),
+                const IgnorePointer(
+                    child: DecoratedBox(
+                        decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                                begin: Alignment.centerLeft,
+                                end: Alignment.centerRight,
+                                colors: [
+                      Color(0x9A312B52),
+                      Color(0x284D315B),
+                      Color(0x003F3155)
+                    ],
+                                stops: [
+                      0,
+                      .5,
+                      1
+                    ])))),
+                LayoutBuilder(
+                    builder: (context, bounds) => Column(children: [
+                          _header(),
+                          Expanded(
+                              child: Padding(
+                                  padding:
+                                      const EdgeInsets.fromLTRB(36, 4, 36, 12),
+                                  child: TweenAnimationBuilder<double>(
+                                      key: ValueKey(_section),
+                                      tween: Tween(begin: 0, end: 1),
+                                      duration: Duration(
+                                          milliseconds:
+                                              MediaQuery.disableAnimationsOf(
+                                                      context)
+                                                  ? 0
+                                                  : 340),
+                                      builder: (_, opacity, child) => Opacity(
+                                          opacity: opacity, child: child),
+                                      child: SizedBox.expand(
+                                          child: _section == 0
+                                              ? _hero(bounds.maxWidth)
+                                              : _section < 4
+                                                  ? _media()
+                                                  : GtaViContent(
+                                                      key: _contentKeys[
+                                                          _section - 4],
+                                                      news: _section == 5,
+                                                      active: _active,
+                                                      onClose: _collapse,
+                                                      onOpenSource:
+                                                          (url) async {
+                                                        await ctrl.sairDaTelaMedia(
+                                                            url,
+                                                            'Lendo notícias de GTA VI.');
+                                                      }))))),
+                          ExcludeFocus(
+                              excluding: _section >= 4,
+                              child: ExcludeSemantics(
+                                  excluding: _section >= 4,
+                                  child: IgnorePointer(
+                                      ignoring: _section >= 4,
+                                      child: Opacity(
+                                          opacity: _section >= 4 ? .35 : 1,
+                                          child: _library(100))))),
+                        ])),
+                const LauncherWindowControls(transparent: true),
+              ]))));
 }

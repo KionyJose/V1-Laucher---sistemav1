@@ -116,11 +116,19 @@ List<TelaDoLauncher> telasDoLauncher() => [
               gravar: (v) => configSistema.volumeSomInicioFuturista = v),
         ],
       ),
-      const TelaDoLauncher(
+      TelaDoLauncher(
         id: 'gta_vi',
         nome: 'GTA VI · Vice City',
         icone: Icons.local_florist_rounded,
         resumo: 'Vice City em camadas, paralaxe, vídeos e notícias.',
+        ajustes: [
+          AjusteVolume('Música de fundo',
+              ler: () => configSistema.volumeMusicaGta,
+              gravar: (v) => configSistema.volumeMusicaGta = v),
+          AjusteVolume('Cliques e movimentação',
+              ler: () => configSistema.volumeClicksGta,
+              gravar: (v) => configSistema.volumeClicksGta = v),
+        ],
       ),
       const TelaDoLauncher(
         id: TelaDoLauncher.idSlim,

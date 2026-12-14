@@ -87,6 +87,7 @@ flutter:
 
   assets:
     - assets/GtaVI/
+    - assets/GameLaunch/
     - assets/Futurista/
     - assets/Lojas/
     - assets/Repack/
@@ -115,6 +116,7 @@ flutter:
     - assets/Sons/Intro.mp3
     - assets/Sons/Slim/
     - assets/Sons/Futurista/
+    - assets/Sons/GtaVI/
     - assets/Sons/Transversal/
     - assets/somClickRetro.MP3
     # Scripts ===================

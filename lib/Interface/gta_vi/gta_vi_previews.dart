@@ -4,19 +4,21 @@ import 'package:flutter/material.dart';
 
 import '../../Modelos/NoticiaGame.dart';
 import '../../Modelos/videoYT.dart';
-import '../../Tela/Cinema/cinema_trailer.dart';
 import 'gta_vi_feed.dart';
 import 'gta_vi_widgets.dart';
+import 'gta_vi_viewer.dart';
 
-/// Prévias editoriais discretas; o vídeo só anima depois de estabilizar o foco.
+/// Destaques estáticos: o vídeo só abre por clique ou confirmação do jogador.
 class GtaViPreviews extends StatefulWidget {
   const GtaViPreviews(
       {super.key,
       required this.active,
       required this.onVideos,
-      required this.onNews});
+      required this.onNews,
+      required this.onOpenSource});
   final bool active;
   final VoidCallback onVideos, onNews;
+  final Future<void> Function(String) onOpenSource;
 
   @override
   State<GtaViPreviews> createState() => GtaViPreviewsState();
@@ -25,8 +27,6 @@ class GtaViPreviews extends StatefulWidget {
 class GtaViPreviewsState extends State<GtaViPreviews> {
   VideoYT? _video;
   NoticiaGame? _news;
-  Timer? _settle;
-  bool _preview = false;
   int _revision = 0;
   final _videoFocus = FocusNode();
   final _newsFocus = FocusNode();
@@ -52,34 +52,31 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
 
   Future<void> _loadSuggestion() async {
     final revision = ++_revision;
-    _settle?.cancel();
-    _preview = false;
     try {
       final video = await GtaViFeed.suggestion();
       if (!mounted || revision != _revision) return;
       setState(() {
         if (video != null) _video = video;
       });
-      if (_videoFocus.hasFocus && widget.active) _focusVideo(true);
     } catch (_) {/* A paisagem permanece disponível sem conexão. */}
   }
 
-  void _focusVideo(bool focused) {
-    if (!mounted) return;
-    _settle?.cancel();
-    if (!focused) {
-      if (_preview) setState(() => _preview = false);
+  Future<void> _open({required bool news}) async {
+    if (news ? _news == null : _video == null) {
+      (news ? widget.onNews : widget.onVideos)();
       return;
     }
-    _settle = Timer(const Duration(milliseconds: 750), () {
-      if (mounted) setState(() => _preview = true);
-    });
+    await showGtaViViewer(context,
+        news: news ? _news : null,
+        video: news ? null : _video,
+        onOpenSource: widget.onOpenSource);
+    if (!mounted) return;
+    (news ? _newsFocus : _videoFocus).requestFocus();
   }
 
   @override
   void dispose() {
     ++_revision;
-    _settle?.cancel();
     _videoFocus.dispose();
     _newsFocus.dispose();
     super.dispose();
@@ -88,7 +85,7 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
   Widget _tile(
           {required String label,
           required String title,
-          required String asset,
+          String? asset,
           required Widget picture,
           required VoidCallback onOpen,
           FocusNode? focusNode,
@@ -138,8 +135,10 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Row(children: [
-                              GtaViTopicIcon(asset: asset, size: 27),
-                              const SizedBox(width: 7),
+                              if (asset != null) ...[
+                                GtaViTopicIcon(asset: asset, size: 27),
+                                const SizedBox(width: 7),
+                              ],
                               Expanded(
                                   child: Text(label,
                                       maxLines: 1,
@@ -179,10 +178,8 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
                 label: 'VICE FEED',
                 title: _video?.titulo ??
                     'Histórias, ruas e descobertas de Leonida',
-                asset: 'assets/GtaVI/cruiser.png',
-                onOpen: widget.onVideos,
+                onOpen: () => _open(news: false),
                 focusNode: _videoFocus,
-                onFocusChange: _focusVideo,
                 picture: Stack(fit: StackFit.expand, children: [
                   if (_video != null)
                     Image.network(_video!.capaG,
@@ -194,15 +191,6 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
                   else
                     Image.asset('assets/GtaVI/vice-skyline.jpg',
                         fit: BoxFit.cover),
-                  if (_preview &&
-                      widget.active &&
-                      _video != null &&
-                      !MediaQuery.disableAnimationsOf(context))
-                    TrailerCine(
-                        youtubeId: _video!.videoID,
-                        tocar: true,
-                        mudo: true,
-                        espera: Duration.zero),
                 ]))),
         const SizedBox(width: 18),
         Expanded(
@@ -210,7 +198,7 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
                 label: 'LEONIDA WIRE',
                 title: _news?.titulo ?? 'O que está acontecendo pelo estado',
                 asset: 'assets/GtaVI/phone.png',
-                onOpen: widget.onNews,
+                onOpen: () => _open(news: true),
                 focusNode: _newsFocus,
                 picture: Image.asset('assets/GtaVI/leonida-coast.jpg',
                     fit: BoxFit.cover))),

@@ -135,7 +135,8 @@ class _LauncherPadScopeState extends State<LauncherPadScope> {
       'ESQUERDA': TraversalDirection.left,
       'DIREITA': TraversalDirection.right,
     }[command];
-    final sonsNavegacao = LauncherNavigationSounds.enabledOf(context);
+    final sonsNavegacao =
+        LauncherNavigationSounds.enabledOf(context) || SonsSistema.gtaActive;
     if (widget.onCommand?.call(command) ?? false) {
       if (sonsNavegacao) {
         if (direction != null || command == 'LB' || command == 'RB') {
@@ -163,7 +164,9 @@ class _LauncherPadScopeState extends State<LauncherPadScope> {
     final focusContext = focus?.context;
     if (focusContext == null) return;
     if (command == '2') {
-      if (sonsNavegacao && Actions.maybeFind<ActivateIntent>(focusContext) != null) {
+      if (sonsNavegacao &&
+          !SonsSistema.gtaActive &&
+          Actions.maybeFind<ActivateIntent>(focusContext) != null) {
         SonsSistema.clickPadrao();
       }
       Actions.maybeInvoke(focusContext, const ActivateIntent());

@@ -4,7 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../../Modelos/NoticiaGame.dart';
 import '../../Modelos/videoYT.dart';
-import '../../Tela/Cinema/cinema_trailer.dart';
+import 'gta_vi_viewer.dart';
 import 'gta_vi_feed.dart';
 import 'gta_vi_widgets.dart';
 
@@ -15,10 +15,9 @@ class GtaViContent extends StatefulWidget {
       required this.news,
       required this.active,
       required this.onClose,
-      required this.onLibraryFocus,
       required this.onOpenSource});
   final bool news, active;
-  final VoidCallback onClose, onLibraryFocus;
+  final VoidCallback onClose;
   final Future<void> Function(String) onOpenSource;
   @override
   State<GtaViContent> createState() => GtaViContentState();
@@ -30,17 +29,12 @@ class GtaViContentState extends State<GtaViContent> {
   String? _error, _lastResult;
   List<VideoYT> _videos = [];
   List<NoticiaGame> _news = [];
-  VideoYT? _playing;
-  NoticiaGame? _reading;
   Timer? _focusDelay;
-  final _player = ControleTrailer();
   final _scroll = ScrollController();
   final _topicsScroll = ScrollController();
-  final _readingScroll = ScrollController();
   late final _topicNodes = List.generate(_themes.length, (_) => FocusNode());
   int _focusRevision = 0, _resultCursor = 0, _topicCursor = 0;
   final _back = FocusNode();
-  final _sourceFocus = FocusNode();
   final _resultNodes = <String, FocusNode>{};
   int get _count => widget.news ? _news.length : _videos.length;
   List<GtaViTopic> get _themes =>
@@ -107,28 +101,6 @@ class GtaViContentState extends State<GtaViContent> {
   }
 
   bool handleDirection(String command) {
-    if (_playing != null) return false;
-    if (_reading != null &&
-        (command == 'CIMA' || command == 'BAIXO') &&
-        _readingScroll.hasClients) {
-      final position = _readingScroll.position;
-      if (command == 'BAIXO' &&
-          position.pixels >= position.maxScrollExtent - 1 &&
-          _sourceFocus.context != null) {
-        _sourceFocus.requestFocus();
-        return true;
-      }
-      if (command == 'CIMA' && position.pixels <= 1) {
-        _back.requestFocus();
-        return true;
-      }
-      unawaited(_readingScroll.animateTo(
-          (position.pixels + (command == 'BAIXO' ? 150 : -150))
-              .clamp(0.0, position.maxScrollExtent),
-          duration: const Duration(milliseconds: 160),
-          curve: Curves.easeOutCubic));
-      return true;
-    }
     final topicFocus = _topicNodes.indexWhere((node) => node.hasFocus);
     if (topicFocus >= 0) {
       if (command == 'ESQUERDA' || command == 'DIREITA') {
@@ -146,8 +118,8 @@ class GtaViContentState extends State<GtaViContent> {
       if (command == 'CIMA' && _resultCursor <= 0) {
         _focusTopicAt(_topic);
       } else if (command == 'BAIXO' && _resultCursor >= _count - 1) {
-        ++_focusRevision;
-        widget.onLibraryFocus();
+        // A navegação termina na lista desta aba, sem entrar na biblioteca.
+        return true;
       } else {
         _focusResultAt((_resultCursor + (command == 'BAIXO' ? 1 : -1))
             .clamp(0, _count - 1));
@@ -167,15 +139,12 @@ class GtaViContentState extends State<GtaViContent> {
   void dispose() {
     ++_revision;
     _focusDelay?.cancel();
-    _player.dispose();
     _scroll.dispose();
     _topicsScroll.dispose();
-    _readingScroll.dispose();
     for (final node in _topicNodes) {
       node.dispose();
     }
     _back.dispose();
-    _sourceFocus.dispose();
     for (final node in _resultNodes.values) {
       node.dispose();
     }
@@ -235,40 +204,25 @@ class GtaViContentState extends State<GtaViContent> {
     });
   }
 
-  void _openResult(int index) {
+  Future<void> _openResult(int index) async {
     if (index < 0 || index >= _count) return;
     _focusDelay?.cancel();
+    ++_focusRevision;
     setState(() {
       _highlight = index;
       _lastResult = _id(index);
-      if (widget.news) {
-        _reading = _news[index];
-      } else {
-        _playing = _videos[index];
-      }
     });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _back.requestFocus();
-    });
-  }
-
-  bool back() {
-    if (_playing == null && _reading == null) return false;
-    ++_focusRevision;
-    setState(() {
-      _playing = null;
-      _reading = null;
-    });
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      final target = _resultNodes[_lastResult];
-      if (target?.context != null) {
-        target!.requestFocus();
-      } else {
-        _back.requestFocus();
-      }
-    });
-    return true;
+    await showGtaViViewer(context,
+        video: widget.news ? null : _videos[index],
+        news: widget.news ? _news[index] : null,
+        onOpenSource: widget.onOpenSource);
+    if (!mounted) return;
+    final target = _resultNodes[_lastResult];
+    if (target?.context != null) {
+      target!.requestFocus();
+    } else {
+      _back.requestFocus();
+    }
   }
 
   Widget _picture(int index) => Image.network(_videos[index].capaG,
@@ -480,68 +434,6 @@ class GtaViContentState extends State<GtaViContent> {
             : _results());
   }
 
-  Widget _reader() {
-    final news = _reading!;
-    final uri = Uri.tryParse(news.url);
-    return SingleChildScrollView(
-        controller: _readingScroll,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('${news.veiculo}  ·  ${news.dataStr}',
-              style: const TextStyle(color: gtaPink, fontSize: 12)),
-          const SizedBox(height: 10),
-          Text(news.titulo,
-              style: const TextStyle(
-                  color: gtaCream, fontSize: 28, fontWeight: FontWeight.w800)),
-          const SizedBox(height: 14),
-          Text(
-              news.descricao.isEmpty
-                  ? 'Continue essa história na fonte original.'
-                  : news.descricao,
-              style:
-                  const TextStyle(color: gtaCream, fontSize: 16, height: 1.6)),
-          const SizedBox(height: 18),
-          if (uri != null &&
-              (uri.scheme == 'http' || uri.scheme == 'https') &&
-              uri.host.isNotEmpty)
-            GtaViButton(
-                focusNode: _sourceFocus,
-                onPressed: () => widget.onOpenSource(news.url),
-                child: const Text('Abrir matéria completa  ↗')),
-        ]));
-  }
-
-  Widget _playback() => Column(children: [
-        Expanded(
-            child: ClipRRect(
-                borderRadius: BorderRadius.circular(22),
-                child: ColoredBox(
-                    color: Colors.black,
-                    child: TrailerCine(
-                        key: ValueKey(_playing!.videoID),
-                        youtubeId: _playing!.videoID,
-                        tocar: widget.active,
-                        controle: _player,
-                        espera: Duration.zero)))),
-        const SizedBox(height: 6),
-        Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          IconButton(
-              tooltip: 'Voltar 10 segundos',
-              onPressed: () => _player.pular(const Duration(seconds: -10)),
-              icon: const Icon(Icons.replay_10, color: gtaCream)),
-          ListenableBuilder(
-              listenable: _player,
-              builder: (_, __) => IconButton(
-                  tooltip: 'Reproduzir / pausar',
-                  onPressed: _player.alternarPausa,
-                  icon: Icon(_player.pausado ? Icons.play_arrow : Icons.pause,
-                      color: gtaPink))),
-          IconButton(
-              tooltip: 'Avançar 10 segundos',
-              onPressed: () => _player.pular(const Duration(seconds: 10)),
-              icon: const Icon(Icons.forward_10, color: gtaCream)),
-        ]),
-      ]);
-
   @override
   Widget build(BuildContext context) => DecoratedBox(
       decoration: BoxDecoration(
@@ -575,13 +467,9 @@ class GtaViContentState extends State<GtaViContent> {
                             fontSize: 10,
                             letterSpacing: 3)),
                     Text(
-                        _playing != null
-                            ? 'Agora em exibição'
-                            : _reading != null
-                                ? 'Histórias do estado'
-                                : widget.news
-                                    ? 'O outro lado do paraíso.'
-                                    : 'Tem muito mais pelas ruas.',
+                        widget.news
+                            ? 'O outro lado do paraíso.'
+                            : 'Tem muito mais pelas ruas.',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
@@ -592,24 +480,15 @@ class GtaViContentState extends State<GtaViContent> {
               GtaViButton(
                   focusNode: _back,
                   autofocus: true,
-                  onPressed: () {
-                    if (!back()) widget.onClose();
-                  },
+                  onPressed: widget.onClose,
                   child: const Text('B  Voltar')),
-              if (_playing == null && _reading == null)
-                IconButton(
-                    tooltip: 'Atualizar',
-                    onPressed: _loading ? null : () => _load(refresh: true),
-                    icon: const Icon(Icons.refresh_rounded, color: gtaPink)),
+              IconButton(
+                  tooltip: 'Atualizar',
+                  onPressed: _loading ? null : () => _load(refresh: true),
+                  icon: const Icon(Icons.refresh_rounded, color: gtaPink)),
             ]),
-            if (_playing == null && _reading == null)
-              Padding(padding: const EdgeInsets.only(top: 4), child: _topics()),
+            Padding(padding: const EdgeInsets.only(top: 4), child: _topics()),
             const SizedBox(height: 16),
-            Expanded(
-                child: _playing != null
-                    ? _playback()
-                    : _reading != null
-                        ? _reader()
-                        : _browse()),
+            Expanded(child: _browse()),
           ])));
 }

@@ -25,6 +25,7 @@ import '../../../Interface/futuristic_window_controls.dart';
 import '../../../Interface/futuristic_game_feed.dart';
 
 import '../../../Controllers/SonsSistema.dart';
+import '../../../Controllers/video_audio_focus.dart';
 import '../../../Interface/launcher_pad_scope.dart';
 import '../../../Interface/futuristic_material.dart';
 import 'package:v1_game/Tela/Tela%20Principal/PrincipalCtrl.dart';
@@ -60,6 +61,7 @@ class _BodyFuturistaState extends State<BodyFuturista> with WindowListener {
               .nome,
     ));
     windowManager.addListener(this);
+    VideoAudioFocus.blocked.addListener(_syncAudio);
     WidgetsBinding.instance.addPostFrameCallback((_) => _agendarEntrada());
     _startAudio();
   }
@@ -236,6 +238,7 @@ class _BodyFuturistaState extends State<BodyFuturista> with WindowListener {
 
   @override
   void dispose() {
+    VideoAudioFocus.blocked.removeListener(_syncAudio);
     if (widget.ctrl.abrirDetalhesFuturista == _detailsHandler) {
       widget.ctrl.abrirDetalhesFuturista = null;
     }
