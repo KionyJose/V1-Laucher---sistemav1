@@ -13,10 +13,12 @@ class GtaViPreviews extends StatefulWidget {
   const GtaViPreviews(
       {super.key,
       required this.active,
+      this.loadFeed = true,
       required this.onVideos,
       required this.onNews,
       required this.onOpenSource});
   final bool active;
+  final bool loadFeed;
   final VoidCallback onVideos, onNews;
   final Future<void> Function(String) onOpenSource;
 
@@ -38,6 +40,7 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
   @override
   void initState() {
     super.initState();
+    if (!widget.loadFeed) return;
     unawaited(_loadSuggestion());
     unawaited(GtaViFeed.news().then((items) {
       if (mounted && items.isNotEmpty) setState(() => _news = items.first);
@@ -47,7 +50,9 @@ class GtaViPreviewsState extends State<GtaViPreviews> {
   @override
   void didUpdateWidget(GtaViPreviews oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!oldWidget.active && widget.active) unawaited(_loadSuggestion());
+    if (widget.loadFeed && !oldWidget.active && widget.active) {
+      unawaited(_loadSuggestion());
+    }
   }
 
   Future<void> _loadSuggestion() async {

@@ -34,8 +34,9 @@ class GlassBackdrop extends StatelessWidget {
 
 /// A menu can refract a cached view of the launcher without recapturing frames.
 class GlassScene extends StatefulWidget {
-  const GlassScene({super.key, required this.child});
+  const GlassScene({super.key, required this.child, this.captureMenus = true});
   final Widget child;
+  final bool captureMenus;
   static _GlassSceneState? _active;
   static Future<ui.Image?> capture() async {
     if (_active == null) return null;
@@ -53,7 +54,7 @@ class _GlassSceneState extends State<GlassScene> {
   @override
   void initState() {
     super.initState();
-    GlassScene._active = this;
+    if (widget.captureMenus) GlassScene._active = this;
   }
 
   ui.Image? capture() {

@@ -50,6 +50,11 @@ class _BodyFuturistaState extends State<BodyFuturista> with WindowListener {
   void initState() {
     super.initState();
     _detailsHandler = _openGameDetails;
+    if (widget.ctrl.emPrevia) {
+      _entradaLiberada = true;
+      _entradaAgendada = true;
+      return;
+    }
     widget.ctrl.abrirDetalhesFuturista = _detailsHandler;
     final games = widget.ctrl.listIconsInicial;
     unawaited(FuturisticGameFeed.prepareLibrary(
@@ -97,7 +102,12 @@ class _BodyFuturistaState extends State<BodyFuturista> with WindowListener {
   /// de a biblioteca chegar — e nada depois trazia o foco de volta. Por isso o
   /// foco só é pousado quando a cascata de cards termina, e aí já há card.
   void _focoInicial() {
-    if (!mounted || _focoInicialFeito || !_entradaConcluida) return;
+    if (!mounted ||
+        widget.ctrl.emPrevia ||
+        _focoInicialFeito ||
+        !_entradaConcluida) {
+      return;
+    }
     final ctrl = widget.ctrl;
     if (!ctrl.telaIniciada || !ctrl.stateTela || ctrl.slimItemNodes.isEmpty) {
       return;
@@ -278,7 +288,7 @@ class _BodyFuturistaState extends State<BodyFuturista> with WindowListener {
     return LauncherPadScope(
       // Durante a cascata de entrada o Pad fica quieto: mover um card que
       // ainda está chegando deixaria a esteira e o foco fora de sincronia.
-      enabled: !ctrl.mouseBloqueado && !_launchingGame &&
+      enabled: !ctrl.emPrevia && !ctrl.mouseBloqueado && !_launchingGame &&
           (_entradaConcluida || cinema),
       revealInitialFocus: false,
       revealFocus: false,
@@ -318,6 +328,7 @@ class _BodyFuturistaState extends State<BodyFuturista> with WindowListener {
           apiCinema: cinema,
           child: FuturisticHome(
           cinema: cinema ? BodyCinema(ctrl: ctrl) : null,
+          preview: ctrl.emPrevia,
           windowControls: const FuturisticWindowControls(),
           category: category,
           selected: ctrl.slimItemIndex,
@@ -468,6 +479,7 @@ class FuturisticHome extends StatefulWidget {
       this.onEntranceDone,
       this.startEntrance = true,
       this.enabled = true,
+      this.preview = false,
       this.openingGame = false});
   final bool openingGame, gridMode;
   final Widget? windowControls;
@@ -487,6 +499,7 @@ class FuturisticHome extends StatefulWidget {
   /// pronto e desenhado; usada sozinha, a tela anima na própria montagem.
   final bool startEntrance;
   final bool enabled;
+  final bool preview;
   @override
   State<FuturisticHome> createState() => _FuturisticHomeState();
 }
@@ -697,6 +710,7 @@ class _FuturisticHomeState extends State<FuturisticHome>
         final padding = compact ? 24.0 : 56.0;
         if (widget.cinema != null) {
           return GlassScene(
+            captureMenus: !widget.preview,
             child: GlassBackdrop(
               background: const ColoredBox(color: Color(0xFF090F20)),
               child: Stack(fit: StackFit.expand, children: [
@@ -737,6 +751,7 @@ class _FuturisticHomeState extends State<FuturisticHome>
             ? Duration.zero
             : const Duration(milliseconds: 220);
         return GlassScene(
+            captureMenus: !widget.preview,
             child: GlassBackdrop(
                 background: RepaintBoundary(
                     child: Stack(fit: StackFit.expand, children: [
@@ -764,10 +779,11 @@ class _FuturisticHomeState extends State<FuturisticHome>
                     ])),
                 child: Stack(fit: StackFit.expand, children: [
                   // Compila o brilho do card antes do primeiro movimento.
-                  const Positioned(left: 0, top: 0, child: FuturisticWarmup()),
+                  if (!widget.preview)
+                    const Positioned(left: 0, top: 0, child: FuturisticWarmup()),
                   FuturisticParticles(
                     position: _railPosition,
-                    ambientMotion: widget.category == 0,
+                    ambientMotion: !widget.preview && widget.category == 0,
                   ),
                   Positioned(
                       left: 0,

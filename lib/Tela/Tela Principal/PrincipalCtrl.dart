@@ -47,7 +47,11 @@ class PrincipalCtrl with ChangeNotifier{
   
   DB db = DB();  
   bool _disposed = false;
-  bool get slimMode => SlimModeConfigController.active.value;
+  final String? _estiloPrevia;
+  bool get emPrevia => _estiloPrevia != null;
+  bool get slimMode => emPrevia
+      ? _estiloPrevia == 'slim'
+      : SlimModeConfigController.active.value;
 
   /// Modos de apresentação — **campos**, não leituras diretas da configuração.
   ///
@@ -77,19 +81,20 @@ class PrincipalCtrl with ChangeNotifier{
   /// Único lugar que decide qual corpo aparece. Quem muda a apresentação
   /// chama isto de dentro da transição, nunca direto da tela.
   void _recalcularModos({bool? forcarGrid}) {
-    final grid = forcarGrid ?? (configSistema.viewType == 'grid');
+    final estilo = _estiloPrevia ?? configSistema.viewType;
+    final grid = forcarGrid ?? (estilo == 'grid');
     cardGamesGrid = !slimMode && grid;
     // O Grid anula os demais: com o SELECT ele é forçado por cima de um
     // `viewType` que continua sendo "moderno" ou "retro", e dois modos
     // valendo ao mesmo tempo confundem quem lê esses campos.
     cardGamesModerno =
-        !slimMode && !cardGamesGrid && configSistema.viewType == 'moderno';
+        !slimMode && !cardGamesGrid && estilo == 'moderno';
     cardGamesRetro =
-        !slimMode && !cardGamesGrid && configSistema.viewType == 'retro';
-    futuristicMode = !slimMode && configSistema.viewType == 'futurista';
+        !slimMode && !cardGamesGrid && estilo == 'retro';
+    futuristicMode = !slimMode && estilo == 'futurista';
     transversalMode =
-        !slimMode && !cardGamesGrid && configSistema.viewType == 'transversal';
-    gtaViMode = !slimMode && !cardGamesGrid && configSistema.viewType == 'gta_vi';
+        !slimMode && !cardGamesGrid && estilo == 'transversal';
+    gtaViMode = !slimMode && !cardGamesGrid && estilo == 'gta_vi';
     compactNavigation = slimMode || futuristicMode || gtaViMode;
   }
   bool interfaceChanging = false;
@@ -318,13 +323,62 @@ class PrincipalCtrl with ChangeNotifier{
   late Animation<double> scaleAnimation;
   // late Notificacao notf;
 
-  PrincipalCtrl(this.ctx,){
+  PrincipalCtrl(this.ctx) : _estiloPrevia = null {
     // Antes de qualquer construção: sem isto o primeiro quadro desenharia o
     // corpo errado e a troca viria depois, fora da transição.
     _recalcularModos();
     InstalledGameLibrary.changes.addListener(_onInstalledGamesChanged);
     SlimModeConfigController.active.addListener(aplicarModoInterface);
     iniciaTela();
+  }
+
+  PrincipalCtrl.previa(this.ctx, String estilo, List<IconInicial> jogos)
+      : _estiloPrevia = estilo {
+    _recalcularModos();
+    listIconsInicial = List.generate(jogos.length, (indice) {
+      final jogo = jogos[indice];
+      final capa = jogo.imgStr;
+      return IconInicial([
+        'lugar: $indice',
+        'nome: ${jogo.nome}',
+        'local: ',
+        'img: ${capa.isNotEmpty && File(capa).existsSync() ? capa : ''}',
+        'imgAux: ',
+      ]);
+    });
+    focusNodeIcones = List.generate(
+        jogos.isEmpty ? 1 : jogos.length, (_) => FocusNode());
+    focusNodeAbaGuias = List.generate(listAbaGuias.length, (_) => FocusNode());
+    focusNodeCinema = [];
+    focusNodeMusica = [];
+    focusNodeLoja = List.generate(listLojas.length, (_) => FocusNode());
+    focusScope.dispose();
+    focusScope = focusScopeIcones;
+    imgFundoStr = listIconsInicial.isEmpty ? '' : listIconsInicial.first.imgStr;
+    telaIniciada = true;
+    showNewImage = true;
+    stateTela = true;
+    home = false;
+    load = false;
+    animaFundo();
+  }
+
+  void selecionarJogoPrevia(int indice) {
+    if (_disposed || !emPrevia || listIconsInicial.isEmpty) return;
+    final selecionado = indice.clamp(0, listIconsInicial.length - 1);
+    if (selecionado == selectedIndexIcone) return;
+    selectedIndexIcone = selecionado;
+    imgFundoStr = listIconsInicial[selecionado].imgStr;
+    if (scrolListIcones.hasClients) {
+      final position = scrolListIcones.position;
+      final offset = selecionado * (interfacePrincipal ? 120.0 : 94.0);
+      unawaited(scrolListIcones.animateTo(
+        offset.clamp(0.0, position.maxScrollExtent),
+        duration: const Duration(milliseconds: 350),
+        curve: Curves.easeOutCubic,
+      ));
+    }
+    attTela();
   }
 
   void aplicarModoInterface() {
@@ -742,14 +796,23 @@ class PrincipalCtrl with ChangeNotifier{
     try { scrolListIcones.dispose(); } catch (_) {}
     try { scrolListAbaGuias.dispose(); } catch (_) {}
     try { bodyCtrl.dispose(); } catch (_) {}
-    try { focusScopeIcones.dispose(); } catch (_) {}
-    try { focusScopeAbaGuias.dispose(); } catch (_) {}
-    try { focusScopeCinema.dispose(); } catch (_) {}
-    try { focusScopeMusica.dispose(); } catch (_) {}
-    try { focusScopeLoja.dispose(); } catch (_) {}
-    try { focusScopeVideos.dispose(); } catch (_) {}
-    try { focusScope.dispose(); } catch (_) {}
-    try { focusScopeCardInf.dispose(); } catch (_) {}
+    for (final node in {
+      focusScopeIcones,
+      focusScopeAbaGuias,
+      focusScopeCinema,
+      focusScopeMusica,
+      focusScopeLoja,
+      focusScopeVideos,
+      focusScopeCardInf,
+      focusScopeNoticias,
+      focusScope,
+    }) {
+      node.dispose();
+    }
+    keyboradEscutaNode.dispose();
+    for (final node in focusNodeCardInf) {
+      node.dispose();
+    }
     for (var f in focusNodeIcones) { try { f.dispose(); } catch (_) {} }
     for (var f in focusNodeCinema) { try { f.dispose(); } catch (_) {} }
     for (var f in focusNodeMusica) { try { f.dispose(); } catch (_) {} }
@@ -1267,7 +1330,9 @@ class PrincipalCtrl with ChangeNotifier{
     );
 
     scaleAnimation = Tween<double>(begin: 1.0, end: 1.1).animate(ctrlAnimeBgFundo);
-    if (!compactNavigation) ctrlAnimeBgFundo.repeat(reverse: true);
+    if (!compactNavigation && !emPrevia) {
+      ctrlAnimeBgFundo.repeat(reverse: true);
+    }
   }
 
   /// Quanto tempo a animação de abertura fica na tela antes de o jogo subir.
@@ -1517,6 +1582,7 @@ class PrincipalCtrl with ChangeNotifier{
     WidgetsBinding.instance.addPostFrameCallback((_) async  {
       if (_disposed || !ctx.mounted) return;
       String retorno = await PopMais.mais(ctx, futuristic: futuristicMode);
+      if (_disposed || !ctx.mounted) return;
       debugPrint(retorno);
       if(retorno.isEmpty){ 
         _retomarFocoAposMenuMais(
@@ -1615,9 +1681,10 @@ class PrincipalCtrl with ChangeNotifier{
         case "Interfaces":{
           // Mesmo caminho do Cfg: o pop grava a configuração e quem aplica a
           // interface é o controlador, dentro da transição protegida.
-          final retorno = await PopInterfaces.abrir(ctx,
-              capas: listIconsInicial.map((jogo) => jogo.imgStr)
-                  .where((capa) => capa.isNotEmpty).take(10).toList());
+          final retorno = await PopInterfaces.abrir(
+            ctx,
+            jogos: listIconsInicial.take(10).toList(),
+          );
           stateTela = true;
           if (retorno == "salvar") aplicarModoInterface();
           limparClickPad();

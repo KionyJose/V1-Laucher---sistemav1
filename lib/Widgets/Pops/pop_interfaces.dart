@@ -6,6 +6,7 @@ import 'package:v1_game/Global.dart';
 
 import '../../Interface/launcher_pad_scope.dart';
 import '../../Interface/launcher_style_preview.dart';
+import '../../Modelos/IconeInicial.dart';
 
 /// Um ajuste de uma tela, do jeito que o Pad consegue mexer nele.
 sealed class AjusteDeTela {
@@ -150,7 +151,7 @@ class PopInterfaces {
   /// direto ao disco.
   static Future<String> abrir(
     BuildContext context, {
-    List<String> capas = const [],
+    List<IconInicial> jogos = const [],
     Future<bool> Function()? gravar,
     Future<void> Function(bool)? definirSlim,
   }) async =>
@@ -158,14 +159,14 @@ class PopInterfaces {
         context: context,
         barrierDismissible: false,
         builder: (_) => _PopInterfaces(
-            gravar: gravar, definirSlim: definirSlim, capas: capas),
+            gravar: gravar, definirSlim: definirSlim, jogos: jogos),
       ) ??
       '';
 }
 
 class _PopInterfaces extends StatefulWidget {
-  const _PopInterfaces({this.gravar, this.definirSlim, this.capas = const []});
-  final List<String> capas;
+  const _PopInterfaces({this.gravar, this.definirSlim, required this.jogos});
+  final List<IconInicial> jogos;
   final Future<bool> Function()? gravar;
   final Future<void> Function(bool)? definirSlim;
 
@@ -179,12 +180,16 @@ class _PopInterfacesState extends State<_PopInterfaces> {
   final _listaScroll = ScrollController();
   final _ajustesScroll = ScrollController();
   final _keyboardFocus = FocusNode(debugLabel: 'navegacao de telas');
+  final _aplicarFocus = FocusNode(debugLabel: 'Usar este estilo');
   late final List<GlobalKey> _telaKeys;
   late List<GlobalKey> _ajusteKeys;
   final _aplicarKey = GlobalKey();
+  final _previaKey = GlobalKey();
   int _tela = 0;
   int _ajuste = 0;
   bool _editando = false;
+  bool _explorandoPrevia = false;
+  int _jogoPrevia = 0;
   bool _mudou = false;
   bool _fechando = false;
   int _revisaoScroll = 0;
@@ -213,6 +218,7 @@ class _PopInterfacesState extends State<_PopInterfaces> {
     _listaScroll.dispose();
     _ajustesScroll.dispose();
     _keyboardFocus.dispose();
+    _aplicarFocus.dispose();
     super.dispose();
   }
 
@@ -257,13 +263,17 @@ class _PopInterfacesState extends State<_PopInterfaces> {
   void _selecionarTela(int index) {
     if (_fechando) return;
     final destino = index.clamp(0, _telas.length - 1);
-    if (destino == _tela && !_editando) return;
+    if (destino == _tela && !_editando && !_explorandoPrevia) return;
     final mudouTela = destino != _tela;
     setState(() {
       _tela = destino;
       _ajuste = 0;
       _editando = false;
-      if (mudouTela) _criarChavesDosAjustes();
+      _explorandoPrevia = false;
+      if (mudouTela) {
+        _jogoPrevia = 0;
+        _criarChavesDosAjustes();
+      }
     });
     if (mudouTela && _ajustesScroll.hasClients) _ajustesScroll.jumpTo(0);
     _keyboardFocus.requestFocus();
@@ -274,12 +284,13 @@ class _PopInterfacesState extends State<_PopInterfaces> {
   void _editar(int index) {
     if (_fechando) return;
     final destino = index.clamp(0, _selecionada.ajustes.length);
-    if (_editando && _ajuste == destino) return;
+    if (_editando && _ajuste == destino && !_explorandoPrevia) return;
     setState(() {
       _editando = true;
       _ajuste = destino;
+      _explorandoPrevia = false;
     });
-    _keyboardFocus.requestFocus();
+    (_noAplicar ? _aplicarFocus : _keyboardFocus).requestFocus();
     SonsSistema.direction();
     _revelarSelecao();
   }
@@ -291,8 +302,49 @@ class _PopInterfacesState extends State<_PopInterfaces> {
     _revelarSelecao();
   }
 
+  void _explorarPrevia(bool ativa) {
+    if (_fechando || widget.jogos.isEmpty || ativa == _explorandoPrevia) return;
+    setState(() => _explorandoPrevia = ativa);
+    if (!ativa) {
+      (_editando && _noAplicar ? _aplicarFocus : _keyboardFocus).requestFocus();
+      _revelarSelecao();
+      return;
+    }
+    _keyboardFocus.requestFocus();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final alvo = _previaKey.currentContext;
+      if (!mounted || !_explorandoPrevia || alvo == null) return;
+      Scrollable.ensureVisible(alvo, duration: const Duration(milliseconds: 220));
+    });
+  }
+
+  void _moverJogoPrevia(int delta) {
+    if (_fechando || widget.jogos.isEmpty) return;
+    final destino = (_jogoPrevia + delta).clamp(0, widget.jogos.length - 1);
+    if (destino == _jogoPrevia) return;
+    setState(() => _jogoPrevia = destino);
+  }
+
   bool _comando(String comando) {
     if (_fechando) return true;
+    if (_explorandoPrevia) {
+      switch (comando) {
+        case 'ESQUERDA':
+          _moverJogoPrevia(-1);
+        case 'DIREITA':
+          _moverJogoPrevia(1);
+        case 'CIMA':
+          if (_selecionada.id == 'grid') _moverJogoPrevia(-6);
+        case 'BAIXO':
+          if (_selecionada.id == 'grid') _moverJogoPrevia(6);
+        case '3':
+        case '2':
+          _explorarPrevia(false);
+        case 'START':
+          _fechar();
+      }
+      return true;
+    }
     if (!_editando) {
       switch (comando) {
         case 'CIMA':
@@ -300,8 +352,9 @@ class _PopInterfacesState extends State<_PopInterfaces> {
         case 'BAIXO':
           _selecionarTela(_tela + 1);
         case 'DIREITA':
-        case '2':
           _editar(0);
+        case '2':
+          _editar(_selecionada.ajustes.length);
         case 'LB':
           _selecionarTela(_tela - 1);
         case 'RB':
@@ -319,6 +372,8 @@ class _PopInterfacesState extends State<_PopInterfaces> {
         _editar(_ajuste + 1);
       case 'ESQUERDA':
         _voltarParaLista();
+      case 'DIREITA':
+        _explorarPrevia(true);
       case 'LB':
         _mexerNoVolume(-AjusteVolume.passo);
       case 'RB':
@@ -412,16 +467,19 @@ class _PopInterfacesState extends State<_PopInterfaces> {
   }
 
   String get _dica {
+    if (_explorandoPrevia) {
+      return 'Setas: navegar pelos jogos   |   B / Esc: sair da prévia';
+    }
     if (!_editando) {
-      return 'Cima / baixo: escolher tela   |   A / direita: editar   |   B: fechar';
+      return 'Cima / baixo: escolher tela   |   A: confirmar   |   Direita: ajustes';
     }
     if (_noAplicar) {
-      return 'A: aplicar esta tela   |   Esquerda / B: lista de telas';
+      return 'A: aplicar esta tela   |   Direita: prévia   |   B: lista de telas';
     }
     final ajuste = _selecionada.ajustes[_ajuste];
     return ajuste is AjusteVolume
-        ? 'LB / RB: diminuir / aumentar   |   Cima / baixo: ajustes   |   B: lista'
-        : 'A: ligar / desligar   |   Cima / baixo: ajustes   |   B: lista';
+        ? 'LB / RB: volume   |   Cima / baixo: ajustes   |   Direita: prévia'
+        : 'A: ligar / desligar   |   Cima / baixo: ajustes   |   Direita: prévia';
   }
 
   @override
@@ -454,9 +512,14 @@ class _PopInterfacesState extends State<_PopInterfaces> {
               _comando('RB');
               return KeyEventResult.handled;
             }
+            if (event.logicalKey == LogicalKeyboardKey.backspace) {
+              _comando('3');
+              return KeyEventResult.handled;
+            }
             return KeyEventResult.ignored;
           },
-          child: ExcludeFocus(
+          child: FocusTraversalGroup(
+              descendantsAreTraversable: false,
               child: Dialog(
             backgroundColor: const Color(0xFF0D101A),
             elevation: 0,
@@ -559,13 +622,21 @@ class _PopInterfacesState extends State<_PopInterfaces> {
   Widget _itemTela(int index, bool compact) {
     final tela = _telas[index];
     final selecionada = index == _tela;
-    final foco = selecionada && !_editando;
+    final foco = selecionada && !_editando && !_explorandoPrevia;
     return Padding(
       key: _telaKeys[index],
       padding: const EdgeInsets.only(bottom: 8),
       child: InkWell(
         borderRadius: BorderRadius.circular(16),
-        onTap: () => _selecionarTela(index),
+        onTap: _fechando
+            ? null
+            : () {
+                if (foco) {
+                  _editar(tela.ajustes.length);
+                } else {
+                  _selecionarTela(index);
+                }
+              },
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 160),
           padding: EdgeInsets.all(compact ? 12 : 16),
@@ -629,7 +700,7 @@ class _PopInterfacesState extends State<_PopInterfaces> {
 
   Widget _editor(bool compact) {
     final tela = _selecionada;
-    final aplicarSelecionado = _editando && _noAplicar;
+    final aplicarSelecionado = _editando && _noAplicar && !_explorandoPrevia;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       Expanded(
           child: Scrollbar(
@@ -653,14 +724,64 @@ class _PopInterfacesState extends State<_PopInterfaces> {
             ]),
             const SizedBox(height: 16),
             Align(
-                alignment: Alignment.centerLeft,
-                child: ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 840),
-                    child: LauncherStylePreview(
-                        style: tela.id, capas: widget.capas))),
-            const SizedBox(height: 8),
-            const Text('Pr\u00e9via ilustrativa  /  16:9',
-                style: TextStyle(color: Colors.white38, fontSize: 10)),
+              alignment: Alignment.centerLeft,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 840),
+                child: Column(
+                  key: _previaKey,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    AnimatedContainer(
+                      duration: const Duration(milliseconds: 160),
+                      padding: const EdgeInsets.all(2),
+                      decoration: BoxDecoration(
+                        color: _explorandoPrevia ? _violeta : Colors.transparent,
+                        borderRadius: BorderRadius.circular(18),
+                      ),
+                      child: LauncherStylePreview(
+                        key: ValueKey(tela.id),
+                        style: tela.id,
+                        jogos: widget.jogos,
+                        indice: _jogoPrevia,
+                      ),
+                    ),
+                    if (widget.jogos.isNotEmpty)
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton(
+                                onPressed: _fechando
+                                    ? null
+                                    : () => _explorarPrevia(!_explorandoPrevia),
+                                child: Text(_explorandoPrevia
+                                    ? 'Sair da prévia'
+                                    : 'Explorar prévia'),
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Jogo anterior',
+                            onPressed: !_fechando && _jogoPrevia > 0
+                                ? () => _moverJogoPrevia(-1)
+                                : null,
+                            icon: const Icon(Icons.chevron_left_rounded),
+                          ),
+                          IconButton(
+                            tooltip: 'Próximo jogo',
+                            onPressed: !_fechando &&
+                                    _jogoPrevia + 1 < widget.jogos.length
+                                ? () => _moverJogoPrevia(1)
+                                : null,
+                            icon: const Icon(Icons.chevron_right_rounded),
+                          ),
+                        ],
+                      ),
+                  ],
+                ),
+              ),
+            ),
             const SizedBox(height: 18),
             Text(tela.resumo,
                 style: const TextStyle(
@@ -705,6 +826,7 @@ class _PopInterfacesState extends State<_PopInterfaces> {
                         aplicarSelecionado ? Colors.white : Colors.transparent,
                     width: 2)),
             child: FilledButton.icon(
+              focusNode: _aplicarFocus,
               onPressed: _fechando ? null : () => _aplicar(tela),
               style: FilledButton.styleFrom(
                   backgroundColor:
@@ -736,7 +858,7 @@ class _PopInterfacesState extends State<_PopInterfaces> {
 
   Widget _linhaDeAjuste(int index, bool compact) {
     final ajuste = _selecionada.ajustes[index];
-    final apontada = _editando && _ajuste == index;
+    final apontada = _editando && _ajuste == index && !_explorandoPrevia;
     return Padding(
       key: _ajusteKeys[index],
       padding: const EdgeInsets.only(bottom: 12),

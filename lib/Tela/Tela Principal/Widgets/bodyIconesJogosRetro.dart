@@ -136,7 +136,7 @@ class _BodyIconesJogosRetroState extends State<BodyIconesJogosRetro> {
             opacity: .25,
             child: GameYoutubePreview(
               game: _nomeAtual,
-              active: ctrl.stateTela && !ctrl.gameIniciado &&
+              active: !ctrl.emPrevia && ctrl.stateTela && !ctrl.gameIniciado &&
                   ctrl.selectedIndexAbaGuias == 0 && !ctrl.videoAtivo,
               fallback: img.isEmpty
                   ? const SizedBox.expand()

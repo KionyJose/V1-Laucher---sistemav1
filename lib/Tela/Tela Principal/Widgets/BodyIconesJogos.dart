@@ -53,7 +53,9 @@ class _BodyIconesJogosState extends State<BodyIconesJogos> {
             child: FocusScope(
               node: widget.ctrl.focusScopeIcones,
               child: LauncherHorizontalList(
-                controller: _localScrollController,
+                controller: widget.ctrl.emPrevia
+                    ? widget.ctrl.scrolListIcones
+                    : _localScrollController,
                 itemCount: widget.ctrl.focusNodeIcones.length,
                 itemSize: widget.tamanhoBloco, // Tamanho horizontal
                 itemBuilder: (context, i) {

@@ -65,7 +65,7 @@ class BodySlim extends StatelessWidget {
     final count = ctrl.slimItemNodes.length;
     final selected = count == 0 ? 0 : ctrl.slimItemIndex.clamp(0, count - 1);
     return LauncherPadScope(
-      enabled: !ctrl.mouseBloqueado,
+      enabled: !ctrl.emPrevia && !ctrl.mouseBloqueado,
       revealInitialFocus: false,
       revealFocus: false,
       onCommand: ctrl.comandoSlim,

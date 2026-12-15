@@ -52,7 +52,7 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
   final _motion = ValueNotifier(Offset.zero);
   final _gamesScroll = ScrollController();
   final _discovery = InstalledGameDiscovery();
-  final _audio = GtaViAudio();
+  late final _audio = GtaViAudio();
   Timer? _audioTimer;
   late final _artwork = GameArtworkService(_discovery);
   int _gameFocusRevision = 0;
@@ -64,6 +64,7 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
   bool _busy = false, _foreground = true;
   PrincipalCtrl get ctrl => widget.ctrl;
   bool get _active =>
+      !ctrl.emPrevia &&
       _foreground &&
       !_busy &&
       !ctrl.mouseBloqueado &&
@@ -74,8 +75,9 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
     super.initState();
     _section = 0;
     ctrl.selectedIndexAbaGuias = 0;
-    ctrl.restaurarFocoGta = _restoreFromLauncher;
     _scene = _pickScene();
+    if (ctrl.emPrevia) return;
+    ctrl.restaurarFocoGta = _restoreFromLauncher;
     FocusManager.instance.addListener(_updateGameBackground);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _focusSection();
@@ -100,12 +102,12 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
     _gameBackground.dispose();
     VideoAudioFocus.blocked.removeListener(_syncAudio);
     _audioTimer?.cancel();
-    unawaited(_audio.dispose());
+    if (!ctrl.emPrevia) unawaited(_audio.dispose());
     if (Platform.isWindows) windowManager.removeListener(this);
     _primaryAction.dispose();
     _tabsScroll.dispose();
     _gamesScroll.dispose();
-    _artwork.dispose();
+    if (!ctrl.emPrevia) _artwork.dispose();
     _discovery.dispose();
     _motion.dispose();
     super.dispose();
@@ -560,6 +562,7 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
                   child: GtaViPreviews(
                       key: _previews,
                       active: _active,
+                      loadFeed: !ctrl.emPrevia,
                       onVideos: () => _showSection(4),
                       onNews: () => _showSection(5),
                       onOpenSource: _openNewsSource)),
@@ -698,11 +701,16 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
                                                           context)
                                                   ? 0
                                                   : 200),
-                                          child: GtaViAppIcon(
-                                              key: ValueKey(game.local),
-                                              game: game,
-                                              artwork: _artwork,
-                                              size: 36)))));
+                                          child: ctrl.emPrevia
+                                              ? SizedBox.square(
+                                                  dimension: 36,
+                                                  child: FuturisticArtwork(
+                                                      image: game.imgStr))
+                                              : GtaViAppIcon(
+                                                  key: ValueKey(game.local),
+                                                  game: game,
+                                                  artwork: _artwork,
+                                                  size: 36)))));
                         }))),
       ]));
 
@@ -736,7 +744,8 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
   Widget build(BuildContext context) => FocusScope(
       node: _focusRoot,
       child: LauncherPadScope(
-          enabled: !ctrl.mouseBloqueado && !_busy,
+          enabled: !ctrl.emPrevia && !ctrl.mouseBloqueado && !_busy,
+          revealFocus: !ctrl.emPrevia,
           onCommand: _command,
           child: Focus(
               canRequestFocus: false,
@@ -814,6 +823,7 @@ class _GtaViBodyState extends State<GtaViBody> with WindowListener {
                                           opacity: _section >= 4 ? .35 : 1,
                                           child: _library(100))))),
                         ])),
-                const LauncherWindowControls(transparent: true),
+                if (!ctrl.emPrevia)
+                  const LauncherWindowControls(transparent: true),
               ]))));
 }

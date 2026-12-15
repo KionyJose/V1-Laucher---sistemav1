@@ -42,9 +42,13 @@ class SafeCurve extends Curve {
 }
 
 class PrincipalPage extends StatefulWidget {
-  const PrincipalPage({super.key, required this.title});
+  const PrincipalPage({super.key, required this.title}) : _previa = null;
+  const PrincipalPage.previa({super.key, required PrincipalCtrl controller})
+      : title = '',
+        _previa = controller;
 
   final String title;
+  final PrincipalCtrl? _previa;
 
   @override
   State<PrincipalPage> createState() => _PrincipalPageState();
@@ -67,7 +71,16 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
 
   @override
   Widget build(BuildContext context) {
-
+    final previa = widget._previa;
+    if (previa != null) {
+      return ListenableBuilder(
+        listenable: previa,
+        builder: (context, child) {
+          ctrlOff = previa;
+          return scaffold(previa);
+        },
+      );
+    }
     return ChangeNotifierProvider(
       create: (context) => PrincipalCtrl(context), // Cria o controlador aqui
       // dispose: (context, ctrl) => ctrl.dispose(), // Remove o controlador quando sair
@@ -172,9 +185,12 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
           !ctrl.telaIniciada || ctrl.load
               ? const LoadingIco(color: Colors.pink)
               : BodySlim(ctrl: ctrl),
-          const LauncherWindowControls(slim: true),
+          if (!ctrl.emPrevia) const LauncherWindowControls(slim: true),
         ]),
       );
+    }
+    if (ctrl.emPrevia) {
+      return Scaffold(backgroundColor: Colors.black, body: body(ctrl));
     }
     return Scaffold(
       backgroundColor: Colors.black,
@@ -449,6 +465,7 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
                     cardAnimado: (ctrl, index, tamanho) => cardAnimado(ctrl, index, tamanho: tamanho),
                     cardAnimadoAdd: (ctrl, index) => cardAnimadoAdd(ctrl, index),
                   );
+    if (ctrl.emPrevia) return jogosPage;
     return FocusTraversalGroup(
       policy: ContainedFocusPolicy(),
       child: PageView(
@@ -570,6 +587,12 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
     );
   }
   cardAnimadoAdd(PrincipalCtrl ctrl, int index){
+    final ImageProvider<Object> imagem;
+    if (ctrl.emPrevia) {
+      imagem = const AssetImage('assets/BGICOdefault.png');
+    } else {
+      imagem = FileImage(File('${assetsPath}BGICOdefault.png'));
+    }
     return AnimatedContainer(
       constraints: const BoxConstraints(
         minHeight: 175,
@@ -616,7 +639,9 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
             borderRadius: BorderRadius.circular(30),
             child: Container(
               decoration:  BoxDecoration(
-                image: DecorationImage( fit: BoxFit.cover, image:FileImage(File("${assetsPath}BGICOdefault.png")), //AssetImage('assets/BGICOdefault.png'),
+                image: DecorationImage(
+                  fit: BoxFit.cover,
+                  image: imagem,
               ),),
               height: 200,
               width: 135,
@@ -699,11 +724,14 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
   }
 }
 
-FileImage _arquivoFundo(String caminho) {
-  final arquivo = File(caminho);
-  return FileImage(caminho.isNotEmpty && arquivo.existsSync()
-      ? arquivo
-      : File('${assetsPath}BGdefault.jpeg'));
+ImageProvider<Object> _arquivoFundo(String caminho) {
+  if (caminho.isNotEmpty) {
+    final arquivo = File(caminho);
+    if (arquivo.existsSync()) return FileImage(arquivo);
+  }
+  final fundo = File('${assetsPath}BGdefault.jpeg');
+  if (fundo.existsSync()) return FileImage(fundo);
+  return const AssetImage('assets/BGdefault.jpeg');
 }
 
 class _FundoPrincipal extends StatefulWidget {
@@ -729,7 +757,7 @@ class _FundoPrincipalState extends State<_FundoPrincipal>
     vsync: this,
     duration: const Duration(seconds: 1),
   )..addStatusListener(_aoMudarEstadoDaCobertura);
-  late FileImage _imagemVisivel = _arquivoFundo(widget.caminho);
+  late ImageProvider<Object> _imagemVisivel = _arquivoFundo(widget.caminho);
   Timer? _espera;
 
   @override

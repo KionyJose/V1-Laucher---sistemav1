@@ -1,5 +1,6 @@
 // ignore_for_file: file_names, depend_on_referenced_packages, constant_identifier_names
 
+import 'dart:async';
 import 'dart:ffi';
 import 'package:ffi/ffi.dart';
 import 'package:flutter/material.dart';
@@ -58,7 +59,8 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
 
   bool ativa = false;
   bool _fechando = false;
-  bool _restaurarPinoAoVoltar = false;
+  Completer<void>? _retornoDeAplicativo;
+  bool _saiuParaAplicativo = false;
   // deixar ativo depois
   bool telaPresa = true;
   
@@ -70,7 +72,6 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
   }
 
   telaPresaReverse({bool usarEstado = false, bool estado = false}) {
-    _restaurarPinoAoVoltar = false;
     if(usarEstado){
       telaPresa = estado;
     }else{
@@ -80,24 +81,45 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
     LauncherWindowController.instance.setPinned(telaPresa);
   }
 
-  Future<void> abrirAplicativoExterno(Future<void> Function() abrir) async {
+  Future<void> abrirAplicativoExterno(
+    Future<void> Function() abrir, {
+    required Future<void> encerrarEspera,
+  }) async {
+    if (_fechando || _retornoDeAplicativo != null) return;
+    final retorno = Completer<void>();
+    _retornoDeAplicativo = retorno;
+    _saiuParaAplicativo = false;
     final estavaPresa = telaPresa;
     if (estavaPresa) {
       telaPresaReverse(usarEstado: true, estado: false);
-      _restaurarPinoAoVoltar = true;
     }
     try {
       await abrir();
-    } catch (_) {
-      if (_restaurarPinoAoVoltar) {
+      if (!_fechando && !_saiuParaAplicativo && !retorno.isCompleted) {
+        if (appNaFrente()) {
+          try {
+            await windowManager.blur();
+          } catch (erro) {
+            debugPrint('Não foi possível liberar o foco da janela: $erro');
+          }
+        }
+        _saiuParaAplicativo = _saiuParaAplicativo || !appNaFrente();
+      }
+      await Future.any([retorno.future, encerrarEspera]);
+    } finally {
+      _retornoDeAplicativo = null;
+      _saiuParaAplicativo = false;
+      if (!_fechando && estavaPresa) {
         telaPresaReverse(usarEstado: true, estado: true);
       }
-      rethrow;
     }
   }
   
   @override
   void dispose() {
+    _fechando = true;
+    final retorno = _retornoDeAplicativo;
+    if (retorno != null && !retorno.isCompleted) retorno.complete();
     debugPrint("SAIU PAGE JANELA");
     // ctrl.dispose();
     windowManager.removeListener(this);
@@ -127,8 +149,9 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
   @override
   void onWindowFocus() {
     ativa = true;
-    if (_restaurarPinoAoVoltar) {
-      telaPresaReverse(usarEstado: true, estado: true);
+    final retorno = _retornoDeAplicativo;
+    if (_saiuParaAplicativo && retorno != null && !retorno.isCompleted) {
+      retorno.complete();
     }
   }
   @override void onWindowBlur() {
@@ -137,6 +160,7 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
        return;
      }
      ativa = false;
+     if (_retornoDeAplicativo != null) _saiuParaAplicativo = true;
      if(telaPresa && !ativa) {
        LauncherWindowController.instance.recoverPinnedWindow();
      }

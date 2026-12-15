@@ -46,6 +46,7 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
   @override
   void initState() {
     super.initState();
+    if (ctrl.emPrevia) return;
     ctrl.abrirNoticiaCallback = (n) => _abrirNoticia(n);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _loadNoticias();
@@ -55,7 +56,7 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
   @override
   void didUpdateWidget(BodyIconesJogosModerno old) {
     super.didUpdateWidget(old);
-    _loadNoticias();
+    if (!ctrl.emPrevia) _loadNoticias();
   }
 
   String get _nomeAtual => ctrl.listIconsInicial.isEmpty
@@ -299,7 +300,7 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
                   child: GameYoutubePreview(
                     game: _nomeAtual,
                     tags: ctrl.tagVideo,
-                    active: ctrl.stateTela && !ctrl.gameIniciado &&
+                    active: !ctrl.emPrevia && ctrl.stateTela && !ctrl.gameIniciado &&
                         ctrl.selectedIndexAbaGuias == 0 && !ctrl.videoAtivo,
                     fallback: Container(
                       color: const Color(0xFF0A081A),
