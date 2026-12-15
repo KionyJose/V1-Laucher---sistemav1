@@ -1,4 +1,5 @@
 // ignore_for_file: use_build_context_synchronously, file_names, deprecated_member_use
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
@@ -638,56 +639,177 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
   }
   
 
-  backGroundAnimado(PrincipalCtrl ctrl){
-    return AnimatedBuilder( // crece Container e diminui.
-      animation: ctrl.ctrlAnimeBgFundo,
-      builder: (context, child) {
-        // debugPrint(ctrl.showNewImage.toString());
-        return Stack(
-          fit: StackFit.expand,
-          children: [
-            Container(color: Colors.black),
-            AnimatedOpacity(
-              opacity: ctrl.showNewImage ? 1.0 : 0.0,
-              duration: ctrl.showNewImage ? const Duration(seconds: 1) : const Duration(milliseconds: 350),
-              child: Transform.scale(
-                scale: ctrl.selectedIndexAbaGuias == 3
-                    ? 1.0
-                    : ctrl.scaleAnimation.value,
-                child: imagemFundo(ctrl),
+  Widget backGroundAnimado(PrincipalCtrl ctrl) {
+    final video = AnimatedOpacity(
+      opacity: ctrl.showBgVideo ? 1.0 : .01,
+      duration: const Duration(seconds: 1),
+      child: SizedBox.expand(
+        child: ctrl.bgPlayback == null
+            ? const SizedBox.expand()
+            : YoutubeWebVideo(
+                key: ObjectKey(ctrl.bgPlayback),
+                playback: ctrl.bgPlayback!,
+                fit: BoxFit.cover,
               ),
-            ),
-            AnimatedOpacity(
-              opacity: ctrl.showBgVideo ? 1.0 : .01,
-              duration: const Duration(seconds: 1),
-              child: SizedBox.expand(
-                child: ctrl.bgPlayback == null
-                    ? const SizedBox.expand()
-                    : YoutubeWebVideo(
-                        key: ObjectKey(ctrl.bgPlayback),
-                        playback: ctrl.bgPlayback!,
-                        fit: BoxFit.cover,
-                      ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-  
-  imagemFundo(PrincipalCtrl ctrl) {
-    final item = BoxDecoration( image: DecorationImage( fit: BoxFit.cover, filterQuality: FilterQuality.high, image: FileImage(File("${assetsPath}BGdefault.jpeg"))));
-    return SizedBox.expand(
-      child: DecoratedBox(
-      decoration: ctrl.imgFundoStr.isNotEmpty ? File(ctrl.imgFundoStr).existsSync() ? BoxDecoration( image: DecorationImage(fit: BoxFit.cover, filterQuality: FilterQuality.high, image 
-      : FileImage( File(ctrl.imgFundoStr),)))
-      : item : item,
       ),
     );
+
+    if (ctrl.interfacePrincipal &&
+        ctrl.selectedIndexAbaGuias == 0 &&
+        ctrl.listIconsInicial.isNotEmpty) {
+      final indice = ctrl.selectedIndexIcone.clamp(
+        0,
+        ctrl.listIconsInicial.length - 1,
+      );
+      return _FundoPrincipal(
+        indice: indice,
+        caminho: ctrl.listIconsInicial[indice].imgStr,
+        escala: ctrl.scaleAnimation,
+        video: video,
+      );
+    }
+
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const ColoredBox(color: Colors.black),
+        AnimatedOpacity(
+          opacity: ctrl.showNewImage ? 1.0 : 0.0,
+          duration: ctrl.showNewImage
+              ? const Duration(seconds: 1)
+              : const Duration(milliseconds: 350),
+          child: ScaleTransition(
+            scale: ctrl.selectedIndexAbaGuias == 3
+                ? const AlwaysStoppedAnimation(1.0)
+                : ctrl.scaleAnimation,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                image: DecorationImage(
+                  image: _arquivoFundo(ctrl.imgFundoStr),
+                  fit: BoxFit.cover,
+                  filterQuality: FilterQuality.high,
+                ),
+              ),
+            ),
+          ),
+        ),
+        video,
+      ],
+    );
+  }
+}
+
+FileImage _arquivoFundo(String caminho) {
+  final arquivo = File(caminho);
+  return FileImage(caminho.isNotEmpty && arquivo.existsSync()
+      ? arquivo
+      : File('${assetsPath}BGdefault.jpeg'));
+}
+
+class _FundoPrincipal extends StatefulWidget {
+  const _FundoPrincipal({
+    required this.indice,
+    required this.caminho,
+    required this.escala,
+    required this.video,
+  });
+
+  final int indice;
+  final String caminho;
+  final Animation<double> escala;
+  final Widget video;
+
+  @override
+  State<_FundoPrincipal> createState() => _FundoPrincipalState();
+}
+
+class _FundoPrincipalState extends State<_FundoPrincipal>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _cobertura = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  )..addStatusListener(_aoMudarEstadoDaCobertura);
+  late FileImage _imagemVisivel = _arquivoFundo(widget.caminho);
+  Timer? _espera;
+
+  @override
+  void didUpdateWidget(covariant _FundoPrincipal oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.indice != widget.indice) {
+      _espera?.cancel();
+      _espera = Timer(const Duration(milliseconds: 700), _revelarFundo);
+      if (_cobertura.status != AnimationStatus.forward &&
+          !_cobertura.isCompleted) {
+        _cobertura.animateTo(
+          1.0,
+          duration: const Duration(milliseconds: 117),
+          curve: Curves.easeInOutCubic,
+        );
+      }
+    } else if (oldWidget.caminho != widget.caminho) {
+      if (_espera == null) {
+        _imagemVisivel = _arquivoFundo(widget.caminho);
+      } else {
+        _revelarFundo();
+      }
+    }
   }
 
-  
+  void _aoMudarEstadoDaCobertura(AnimationStatus estado) {
+    if (estado == AnimationStatus.completed) _revelarFundo();
+  }
+
+  Future<void> _revelarFundo() async {
+    final espera = _espera;
+    if (espera == null || espera.isActive || !_cobertura.isCompleted) return;
+
+    final caminho = widget.caminho;
+    var imagem = _arquivoFundo(caminho);
+    await precacheImage(imagem, context, onError: (erro, pilha) {
+      imagem = _arquivoFundo('');
+    });
+    if (!mounted || _espera != espera || widget.caminho != caminho) return;
+
+    // Troca a arte com a camada preta cobrindo todo o fundo.
+    _espera = null;
+    setState(() => _imagemVisivel = imagem);
+    _cobertura.animateBack(0.0, curve: Curves.easeInOutCubic);
+  }
+
+  @override
+  void dispose() {
+    _espera?.cancel();
+    _cobertura.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        const ColoredBox(color: Colors.black),
+        ScaleTransition(
+          scale: widget.escala,
+          child: Image(
+            image: _imagemVisivel,
+            fit: BoxFit.cover,
+            filterQuality: FilterQuality.high,
+            gaplessPlayback: true,
+            errorBuilder: (context, erro, pilha) =>
+                const ColoredBox(color: Colors.black),
+          ),
+        ),
+        widget.video,
+        IgnorePointer(
+          child: FadeTransition(
+            opacity: _cobertura,
+            child: const ColoredBox(color: Colors.black),
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 // Widgets de Loading Animado

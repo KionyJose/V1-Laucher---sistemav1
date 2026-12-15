@@ -2,6 +2,7 @@ import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../Controllers/SonsSistema.dart';
+import '../System/windows_store_shortcuts.dart';
 import 'futuristic_material.dart';
 import 'launcher_pad_scope.dart';
 import 'pad_shortcuts_sheet.dart';
@@ -34,21 +35,26 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
 
   /// A barra: ações do sistema, que não são sobre o card. Saíram da grade
   /// porque disputavam espaço com o que se usa toda hora.
-  static const acoesDaBarra = [
+  static const _acoesDoSistema = [
     ('Downloads', 'Downloads', Icons.download_rounded),
     ('Suspender', 'Suspender', Icons.bedtime_rounded),
     ('Configurações', 'Cfg', Icons.settings_rounded),
     ('Fechar', '', Icons.close_rounded),
   ];
 
+  static final _acoesDaBarra = <(String, Object, IconData?)>[
+    for (final loja in WindowsStore.values) (loja.name, loja, null),
+    ..._acoesDoSistema,
+  ];
   final _nodes = List.generate(items.length, (_) => FocusNode());
-  final _nodesDaBarra =
-      List.generate(acoesDaBarra.length, (_) => FocusNode());
+  final _nodesDaBarra = <Object, FocusNode>{
+    for (final acao in _acoesDaBarra) acao.$2: FocusNode(),
+  };
   final _scroll = ScrollController();
   int _selected = 0;
 
   /// Qual ícone da barra está apontado, quando o Pad está nela.
-  int _selecionadoNaBarra = 0;
+  Object _selecionadoNaBarra = _acoesDoSistema.first.$2;
   bool _naBarra = false;
   bool _closed = false;
   static const stride = 106.0;
@@ -56,7 +62,7 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
   /// Altura da barra do topo. Os ícones a preenchem inteira, sem margem.
   static const alturaDaBarra = 46.0;
 
-  void _close(String result) {
+  void _close(Object result) {
     if (_closed || !mounted) return;
     _closed = true;
     SonsSistema.click();
@@ -105,37 +111,36 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
     if (_naBarra == barra) return;
     setState(() => _naBarra = barra);
     SonsSistema.direction();
-    (barra ? _nodesDaBarra[_selecionadoNaBarra] : _nodes[_selected])
+    (barra ? _nodesDaBarra[_selecionadoNaBarra]! : _nodes[_selected])
         .requestFocus();
   }
 
   void _selecionarNaBarra(int indice) {
-    final alvo = indice.clamp(0, acoesDaBarra.length - 1);
+    final alvo = _acoesDaBarra[indice.clamp(0, _acoesDaBarra.length - 1)].$2;
     if (alvo == _selecionadoNaBarra && _naBarra) return;
     setState(() {
       _selecionadoNaBarra = alvo;
       _naBarra = true;
     });
     SonsSistema.direction();
-    _nodesDaBarra[alvo].requestFocus();
+    _nodesDaBarra[alvo]!.requestFocus();
   }
-
-  /// `_close` já toca o som de confirmação; tocar aqui dobraria.
-  void _acionarDaBarra(int indice) =>
-      _close(acoesDaBarra[indice].$2);
 
   bool _command(String command) {
     if (_closed) return true;
     if (_naBarra) {
+      final indice = _acoesDaBarra.indexWhere(
+        (acao) => acao.$2 == _selecionadoNaBarra,
+      );
       switch (command) {
         case 'ESQUERDA':
-          _selecionarNaBarra(_selecionadoNaBarra - 1);
+          _selecionarNaBarra(indice - 1);
         case 'DIREITA':
-          _selecionarNaBarra(_selecionadoNaBarra + 1);
+          _selecionarNaBarra(indice + 1);
         case 'BAIXO':
           _irParaBarra(false);
         case '2':
-          _acionarDaBarra(_selecionadoNaBarra);
+          _close(_selecionadoNaBarra);
         case '3':
         case 'START':
           _close('');
@@ -187,12 +192,18 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
     );
   }
 
-  /// Um ícone da barra: quadrado, da altura inteira, sem padding.
   Widget _botaoDaBarra(int indice) {
-    final acao = acoesDaBarra[indice];
-    final apontado = _naBarra && indice == _selecionadoNaBarra;
+    final acao = _acoesDaBarra[indice];
+    final destino = acao.$2;
+    final loja = destino is WindowsStore ? destino : null;
+    final apontado = _naBarra && destino == _selecionadoNaBarra;
+    const tamanhoIcone = 24.0;
+    final corIcone = widget.futuristic
+        ? (apontado ? FuturisticPalette.pearl : FuturisticPalette.accent)
+        : Colors.white;
     return Focus(
-      focusNode: _nodesDaBarra[indice],
+      key: ValueKey(destino),
+      focusNode: _nodesDaBarra[destino],
       onFocusChange: (focado) {
         if (focado) _selecionarNaBarra(indice);
       },
@@ -203,7 +214,7 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
         child: Tooltip(
           message: acao.$1,
           child: GestureDetector(
-            onTap: () => _acionarDaBarra(indice),
+            onTap: () => _close(destino),
             child: AnimatedContainer(
               duration: const Duration(milliseconds: 160),
               width: alturaDaBarra,
@@ -223,13 +234,17 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
                         : Colors.transparent,
                     width: 2),
               ),
-              child: Icon(acao.$3,
-                  size: 24,
-                  color: widget.futuristic
-                      ? (apontado
-                          ? FuturisticPalette.pearl
-                          : FuturisticPalette.accent)
-                      : Colors.white),
+              child: loja != null
+                  ? Center(
+                      child: Image.asset(
+                        'assets/Lojas/${loja.logo}',
+                        width: tamanhoIcone,
+                        height: tamanhoIcone,
+                        color: corIcone,
+                        excludeFromSemantics: true,
+                      ),
+                    )
+                  : Icon(acao.$3, size: tamanhoIcone, color: corIcone),
             ),
           ),
         ),
@@ -240,7 +255,7 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
   @override
   void dispose() {
     _scroll.dispose();
-    for (final node in [..._nodes, ..._nodesDaBarra]) {
+    for (final node in [..._nodes, ..._nodesDaBarra.values]) {
       node.dispose();
     }
     super.dispose();
@@ -272,11 +287,20 @@ class _LauncherMoreGridState extends State<LauncherMoreGrid> {
                                     : Colors.white,
                                 fontSize: 26,
                                 fontWeight: FontWeight.w500)),
-                        const Spacer(),
-                        // Sem margem nem respiro: os ícones tomam a altura
-                        // inteira da barra, como pedido.
-                        for (var i = 0; i < acoesDaBarra.length; i++)
-                          _botaoDaBarra(i),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: FittedBox(
+                            alignment: Alignment.centerRight,
+                            fit: BoxFit.scaleDown,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                for (var i = 0; i < _acoesDaBarra.length; i++)
+                                  _botaoDaBarra(i),
+                              ],
+                            ),
+                          ),
+                        ),
                       ]),
                     ),
                     const SizedBox(height: 18),

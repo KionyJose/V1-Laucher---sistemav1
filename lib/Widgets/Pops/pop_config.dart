@@ -23,14 +23,19 @@ class PopConfig {
     return '${limpa.substring(0, 6)}...${limpa.substring(limpa.length - 4)}';
   }
 
-  static config(BuildContext context) async {
+  static Future<String> config(BuildContext context) async {
+    if (!context.mounted) return 'cancelar';
     List<String> commandos = [];
     try {
       bool statePop = true;
-      String retorno = "";
       // 12: tipo da tela de cinema · 13: chave do TMDB · 14: tutorial
       int total = 16;
       FocusScopeNode focusScope = FocusScopeNode();
+      final keyboardFocus = FocusNode();
+      final paad = context.read<Paad>();
+      final comandoEstavaAtivo = paad.comandoAtivo;
+      final navigator = Navigator.of(context, rootNavigator: true);
+      late final DialogRoute<String> route;
       const slimModeController = SlimModeConfigController();
 
       // Cria cópias das configurações para poder cancelar
@@ -48,13 +53,11 @@ class PopConfig {
       String chaveTmdbTemp = ChaveTmdb.ler() ?? '';
       final String chaveTmdbOriginal = chaveTmdbTemp;
       bool tutorialAberto = false;
-      bool confirmandoSaida = false;
-      Future<void> Function(Paad)? salvarAoSair;
+      bool encerrando = false;
       var sonsTemp = ClickSoundPreset(
           useInterface: !configSistema.usarPresetClicks,
           movement: configSistema.somMovimentoPreset,
           click: configSistema.somCliquePreset);
-      if (!context.mounted) return "cancelar";
       List<String> sequenciaCustomTemp =
           List.from(configSistema.sequenciaAtivaMouseCustom);
       String interfaceTemp = configSistema.viewType == 'grid'
@@ -65,52 +68,12 @@ class PopConfig {
       bool editandoSequencia = false;
       List<String> sequenciaEditando = [];
 
-      // Flag para controlar se comandoAtivo já foi desligado
-      bool comandoAtivoDesligado = false;
-
       List<FocusNode> focusNodes = List.generate(total, (value) => FocusNode());
 
       // Atualiza a tela
       void Function(void Function())? setStateDialog;
 
-      // Função para fechar o dialog religando comandoAtivo
-      Future<void> fecharDialog(
-          BuildContext context, String resultado, Paad paad,
-          {bool delayClick = false}) async {
-        if (resultado == 'cancelar') {
-          if (confirmandoSaida) return;
-          confirmandoSaida = true;
-          tutorialAberto = true;
-          paad.click = '';
-          // O pad também pode chegar durante o build do Consumer.
-          // Só abre outra rota depois que esse quadro terminou.
-          await WidgetsBinding.instance.endOfFrame;
-          if (!context.mounted) return;
-          final salvar = await confirmConfigExit(context);
-          confirmandoSaida = false;
-          tutorialAberto = false;
-          statePop = true;
-          paad.click = '';
-          if (!context.mounted || salvar == null) return;
-          if (salvar) {
-            await salvarAoSair?.call(paad);
-            return;
-          }
-        }
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          paad.click = "";
-          paad.attTela();
-        });
-        if (delayClick) {
-          await Future.delayed(const Duration(milliseconds: 200));
-        }
-        paad.comandoAtivo = true;
-        // Fechar as configurações preserva o modo de entrada atual.
-        // Só a ação explícita de abrir o site do TMDB libera o mouse.
-        if (context.mounted) Navigator.pop(context, resultado);
-      }
-
-      Future<void> salvarConfiguracoes(Paad paad) async {
+      Future<bool> salvarConfiguracoes() async {
         final previousUiFps = configSistema.uiFps;
         configSistema.uiFps = uiFpsTemp;
         configSistema.volume = volumeTemp;
@@ -145,7 +108,7 @@ class PopConfig {
               const SnackBar(content: Text('Não foi possível salvar as configurações.')),
             );
           }
-          return;
+          return false;
         }
         UiFrameRateController.apply(uiFpsTemp);
         try {
@@ -156,23 +119,38 @@ class PopConfig {
               const SnackBar(content: Text('Não foi possível salvar o modo Slim.')),
             );
           }
-          return;
+          return false;
         }
-        if (!context.mounted) return;
-        await fecharDialog(context, "salvar", paad, delayClick: true);
-
+        return true;
       }
 
-      salvarAoSair = salvarConfiguracoes;
+      Future<void> fecharDialog({bool salvarDireto = false}) async {
+        if (encerrando || tutorialAberto || !route.isCurrent) return;
+        encerrando = true;
+        paad.click = '';
+        try {
+          // O controle pode solicitar a saída durante o build do Consumer.
+          await WidgetsBinding.instance.endOfFrame;
+          if (!context.mounted || !route.isCurrent) return;
+          final salvar = salvarDireto ? true : await confirmConfigExit(context);
+          if (!context.mounted || !route.isCurrent || salvar == null) return;
+          if (salvar && !await salvarConfiguracoes()) return;
+          if (route.isCurrent) navigator.pop(salvar ? 'salvar' : 'cancelar');
+        } finally {
+          paad.click = '';
+          statePop = true;
+          encerrando = false;
+        }
+      }
 
-      comandos(BuildContext context, String event, Paad paad) {
+      bool comandos(String event) {
         int total = 0;
         if (commandos.length == 2) {
           commandos.removeAt(0);
           commandos.add(event);
           if (commandos[0] == "SELECT") total++;
           if (commandos[1] == "SELECT") total++;
-          if (total == 2) fecharDialog(context, "cancelar", paad);
+          if (total == 2) fecharDialog();
           if (total == 2) return false;
         }
         commandos.add(event);
@@ -241,8 +219,8 @@ class PopConfig {
         });
       }
 
-      Future<void> escutaPad(String event, Paad paad) async {
-        if (!statePop || event == "") return;
+      void escutaPad(BuildContext context, String event) {
+        if (!statePop || encerrando || !route.isCurrent || event == "") return;
         // Com o teclado do controle ou o tutorial por cima, quem escuta o
         // Pad é a tela de cima; daqui, silêncio.
         if (tutorialAberto) return;
@@ -285,7 +263,8 @@ class PopConfig {
           return;
         }
 
-        statePop = comandos(context, event, paad);
+        statePop = comandos(event);
+        if (!statePop) return;
 
         // Ajustes nos valores com setas
         if (event == "ESQUERDA" || event == "DIREITA") {
@@ -402,7 +381,8 @@ class PopConfig {
         if (event == "3") {
           // Cancelar
           statePop = false;
-          fecharDialog(context, "cancelar", paad);
+          fecharDialog();
+          return;
         }
         if (event == "2") {
           if (focusNodes[15].hasFocus) {
@@ -498,17 +478,66 @@ class PopConfig {
 
           // Salvar (focusNodes[6])
           if (focusNodes[7].hasFocus) {
-            await salvarConfiguracoes(paad);
+            fecharDialog(salvarDireto: true);
             return;
           }
 
           // Cancelar (focusNodes[7])
           if (focusNodes[8].hasFocus) {
-            fecharDialog(context, "cancelar", paad);
+            fecharDialog();
           }
 
           statePop = true;
         }
+      }
+
+      Widget buildSoundItem() {
+        final focus = focusNodes[15];
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
+          child: ListenableBuilder(
+            listenable: focus,
+            builder: (context, child) {
+              final hasFocus = focus.hasFocus;
+              return Material(
+                color: hasFocus ? Colors.white12 : Colors.black26,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(
+                    color: hasFocus ? Colors.white : Colors.transparent,
+                    width: 2,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: ListTile(
+                  focusNode: focus,
+                  autofocus: true,
+                  leading:
+                      const Icon(Icons.touch_app_outlined, color: Colors.white),
+                  title: Text(
+                    'Sons de cliques',
+                    style: TextStyle(
+                      color: Colors.white,
+                      fontWeight:
+                          hasFocus ? FontWeight.bold : FontWeight.normal,
+                    ),
+                  ),
+                  subtitle: Text(
+                    sonsTemp.useInterface
+                        ? 'Usar sons da interface'
+                        : 'Preset global personalizado',
+                    style: const TextStyle(color: Colors.white60),
+                  ),
+                  trailing: Icon(
+                    Icons.chevron_right,
+                    color: hasFocus ? Colors.white : Colors.white70,
+                  ),
+                  onTap: () => abrirSons(context),
+                ),
+              );
+            },
+          ),
+        );
       }
 
       Widget buildConfigItem(String label, Widget control, FocusNode focus) {
@@ -576,14 +605,7 @@ class PopConfig {
                       ),
                     ],
                   ),
-                  onPressed: () async {
-                    final paad = Provider.of<Paad>(context, listen: false);
-                    if (text == "Salvar") {
-                      await salvarConfiguracoes(paad);
-                    } else {
-                      fecharDialog(context, "cancelar", paad);
-                    }
-                  },
+                  onPressed: () => fecharDialog(salvarDireto: text == "Salvar"),
                 ),
               ),
             ),
@@ -591,37 +613,29 @@ class PopConfig {
         );
       }
 
-      await showDialog(
+      route = DialogRoute<String>(
           context: context,
+          themes: InheritedTheme.capture(from: context, to: navigator.context),
+          barrierColor: DialogTheme.of(context).barrierColor ??
+              Theme.of(context).dialogTheme.barrierColor ??
+              Colors.black54,
           barrierDismissible: false,
-          builder: (_) {
+          builder: (dialogContext) {
             return Consumer<Paad>(builder: (_, paad, child) {
-              // Desativa comandoAtivo ao entrar no popup (apenas uma vez)
-              if (!comandoAtivoDesligado) {
-                WidgetsBinding.instance.addPostFrameCallback((_) {
-                  if (paad.comandoAtivo) {
-                    paad.comandoAtivo = false;
-                    comandoAtivoDesligado = true;
-                  }
-                });
-              }
-
-              escutaPad(paad.click, paad);
+              escutaPad(dialogContext, paad.click);
 
               return PopScope(
                 canPop: false,
                 onPopInvokedWithResult: (didPop, _) {
-                  if (!didPop && !tutorialAberto) {
-                    fecharDialog(context, 'cancelar', paad);
-                  }
+                  if (!didPop) fecharDialog();
                 },
                 child: KeyboardListener(
-                focusNode: FocusNode(),
+                focusNode: keyboardFocus,
                 onKeyEvent: (KeyEvent event) {
                   if (event is KeyDownEvent) {
                     String key = MovimentoSistema.convertKeyBoard(
                         event.logicalKey.keyLabel);
-                    escutaPad(key, paad);
+                    escutaPad(dialogContext, key);
                   }
                 },
                 child: StatefulBuilder(builder: (context, setState) {
@@ -678,18 +692,8 @@ class PopConfig {
                                         ),
                                         const SizedBox(height: 20),
 
+                                        buildSoundItem(),
                                         // Volume
-                                        Padding(
-                                          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 5),
-                                          child: ListTile(
-                                            focusNode: focusNodes[15],
-                                            leading: const Icon(Icons.touch_app_outlined, color: Colors.white),
-                                            title: const Text('Sons de cliques', style: TextStyle(color: Colors.white)),
-                                            subtitle: Text(sonsTemp.useInterface ? 'Usar sons da interface' : 'Preset global personalizado', style: const TextStyle(color: Colors.white60)),
-                                            trailing: const Icon(Icons.chevron_right, color: Colors.white70),
-                                            onTap: () => abrirSons(context),
-                                          ),
-                                        ),
                                         buildConfigItem(
                                           "Volume",
                                           Row(
@@ -1269,9 +1273,22 @@ class PopConfig {
                 }),
               ));
             });
-          }).then((value) => retorno = value.toString());
-
-      return retorno;
+          });
+      paad.click = '';
+      paad.comandoAtivo = false;
+      try {
+        final retorno = await navigator.push(route);
+        await route.completed;
+        return retorno ?? 'cancelar';
+      } finally {
+        paad.click = '';
+        paad.comandoAtivo = comandoEstavaAtivo;
+        keyboardFocus.dispose();
+        focusScope.dispose();
+        for (final node in focusNodes) {
+          node.dispose();
+        }
+      }
     } catch (e) {
       debugPrint("Erro no PopConfig: $e");
     }

@@ -10,6 +10,7 @@ lidos de `LojaGame.logo` em `PrincipalCtrl.listLojas`.
 | `descobrir.png` | Descobrir    | geometria (bússola) — marca nossa   |
 | `steam.png`     | Steam        | Simple Icons `steam`                |
 | `epic.png`      | Epic         | Simple Icons `epicgames`            |
+| `xbox.png`      | Xbox no menu Mais | Pictogrammers [`mdi:microsoft-xbox`](https://pictogrammers.com/library/mdi/icon/microsoft-xbox/) |
 | `microsoft.png` | Microsoft    | geometria (quatro quadrados)        |
 | `ea.png`        | EA           | Simple Icons `ea`                   |
 | `ubisoft.png`   | Ubisoft      | Simple Icons `ubisoft`              |

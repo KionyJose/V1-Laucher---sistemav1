@@ -58,6 +58,7 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
 
   bool ativa = false;
   bool _fechando = false;
+  bool _restaurarPinoAoVoltar = false;
   // deixar ativo depois
   bool telaPresa = true;
   
@@ -69,6 +70,7 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
   }
 
   telaPresaReverse({bool usarEstado = false, bool estado = false}) {
+    _restaurarPinoAoVoltar = false;
     if(usarEstado){
       telaPresa = estado;
     }else{
@@ -76,6 +78,22 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
     }
     attTela();
     LauncherWindowController.instance.setPinned(telaPresa);
+  }
+
+  Future<void> abrirAplicativoExterno(Future<void> Function() abrir) async {
+    final estavaPresa = telaPresa;
+    if (estavaPresa) {
+      telaPresaReverse(usarEstado: true, estado: false);
+      _restaurarPinoAoVoltar = true;
+    }
+    try {
+      await abrir();
+    } catch (_) {
+      if (_restaurarPinoAoVoltar) {
+        telaPresaReverse(usarEstado: true, estado: true);
+      }
+      rethrow;
+    }
   }
   
   @override
@@ -106,7 +124,13 @@ class JanelaCtrl with ChangeNotifier, WindowListener{
     await windowManager.destroy();
   }
   
-  @override void onWindowFocus() => ativa = true;
+  @override
+  void onWindowFocus() {
+    ativa = true;
+    if (_restaurarPinoAoVoltar) {
+      telaPresaReverse(usarEstado: true, estado: true);
+    }
+  }
   @override void onWindowBlur() {
      if (_fechando) {
        debugPrint('[FECHAR_APP] Blur ignorado porque o app esta fechando.');

@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+import '../../Controllers/JanelaCtrl.dart';
 import '../../Interface/futuristic_material.dart';
 import '../../Interface/launcher_more_grid.dart';
+import '../../System/windows_store_shortcuts.dart';
 
 class PopMais {
   static Future<String> mais(BuildContext context,
@@ -11,7 +14,7 @@ class PopMais {
       return '';
     }
     try {
-      final route = DialogRoute<String>(
+      final route = DialogRoute<Object>(
         context: context,
         barrierColor:
             futuristic ? const Color(0x800B0915) : Colors.black54,
@@ -24,7 +27,20 @@ class PopMais {
           await Navigator.of(context, rootNavigator: true).push(route);
       // RawImage remains mounted during the route's exit animation.
       await route.completed;
-      return result ?? '';
+      if (result is WindowsStore && context.mounted) {
+        try {
+          await context.read<JanelaCtrl>().abrirAplicativoExterno(result.open);
+        } catch (erro) {
+          debugPrint('Não foi possível abrir ${result.name}: $erro');
+          if (context.mounted) {
+            ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(
+              content: Text('Não foi possível abrir ${result.name}.'),
+            ));
+          }
+        }
+        return '';
+      }
+      return result is String ? result : '';
     } finally {
       scene?.dispose();
     }

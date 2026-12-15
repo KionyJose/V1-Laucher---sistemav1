@@ -65,6 +65,12 @@ class PrincipalCtrl with ChangeNotifier{
   bool gtaViMode = false;
   bool transversalMode = false;
   bool compactNavigation = false;
+  bool get interfacePrincipal =>
+      !compactNavigation &&
+      !transversalMode &&
+      !cardGamesGrid &&
+      !cardGamesModerno &&
+      !cardGamesRetro;
 
   /// Recalcula todos os modos a partir da configuração atual.
   ///
@@ -775,6 +781,10 @@ class PrincipalCtrl with ChangeNotifier{
   mouseDentro(int index,double tamanho){
     if(_disposed) return;
     if(mouseBloqueado) return;
+    if (interfacePrincipal && selectedIndexAbaGuias == 0) {
+      onFocusChangeIcones(true, index, tamanho: tamanho);
+      return;
+    }
     selectedIndexIcone = index;
     try {
           if (scrolListIcones.hasClients) {
@@ -1002,7 +1012,7 @@ class PrincipalCtrl with ChangeNotifier{
       
       attTela();
 
-      if(!cardGamesModerno && !cardGamesRetro && !cardGamesGrid) {
+      if (interfacePrincipal) {
         aplicarFundoImagem(index);
         carregaVideosDoGame();
       } else {
@@ -1494,11 +1504,14 @@ class PrincipalCtrl with ChangeNotifier{
   }
 
   btnMais() {
+    if (_disposed || !ctx.mounted || !stateTela || interfaceChanging) return;
     if (slimMode) {
       abrirMenuSlim();
       return;
     }
     final categoriaEstavaEmFoco = focusScopeAbaGuias.hasFocus;
+    final focoAnterior = FocusManager.instance.primaryFocus;
+    final escopoAnterior = focusScope;
     try{
     stateTela = false;
     WidgetsBinding.instance.addPostFrameCallback((_) async  {
@@ -1563,30 +1576,41 @@ class PrincipalCtrl with ChangeNotifier{
           return;
         }
         case "Cfg":{
-          String retorno = await PopConfig.config(ctx);
-          if(retorno.isEmpty || retorno == "cancelar"){
-            if (futuristicMode) {
-              _retomarFocoAposMenuMais(
-                  categoriaEstavaEmFoco: categoriaEstavaEmFoco);
-              return;
-            }
-            // Restaura o foco após cancelar
-            focusNodeIcones[selectedIndexIcone].requestFocus();
-            focusScopeIcones.requestFocus();
-            focusScope = focusScopeIcones;
-            Timer(const Duration(milliseconds: 300), () {
-              stateTela = true;
-              focusNodeIcones[selectedIndexIcone].requestFocus();
-              focusScopeIcones.requestFocus();
-            });
-            attTela();
-            return;
-          }
-          if(retorno == "salvar"){
-            stateTela = true;
+          final modoAnterior = configSistema.viewType;
+          final slimAnterior = slimMode;
+          final cinemaAnterior = configSistema.cinemaCatalogo;
+          final videosAnteriores = configSistema.videosTelaPrincipal;
+          final retorno = await PopConfig.config(ctx);
+          if (_disposed || !ctx.mounted) return;
+
+          stateTela = true;
+          if (retorno == 'salvar' &&
+              (modoAnterior != configSistema.viewType ||
+                  slimAnterior != slimMode ||
+                  cinemaAnterior != configSistema.cinemaCatalogo ||
+                  videosAnteriores != configSistema.videosTelaPrincipal)) {
             aplicarModoInterface();
-            limparClickPad();
+          } else {
+            limparClickPad(delayMs: 220);
+            attTela();
+            final revisao = interfaceRevision;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (_disposed || !ctx.mounted || !stateTela ||
+                  interfaceChanging || revisao != interfaceRevision ||
+                  ModalRoute.of(ctx)?.isCurrent == false) {
+                return;
+              }
+              if (focoAnterior != null && focoAnterior.context != null &&
+                  focoAnterior.canRequestFocus) {
+                focusScope = escopoAnterior;
+                focoAnterior.requestFocus();
+              } else {
+                focarCategoriaSlim(barra: categoriaEstavaEmFoco);
+              }
+            });
+            WidgetsBinding.instance.ensureVisualUpdate();
           }
+          return;
         }
         case "Interfaces":{
           // Mesmo caminho do Cfg: o pop grava a configuração e quem aplica a
