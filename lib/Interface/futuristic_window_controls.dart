@@ -33,7 +33,7 @@ class FuturisticWindowControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final window = context.watch<JanelaCtrl?>();
-    final pads = context.watch<Paad?>()?.controlesAtivos.length ?? 0;
+    final pads = context.watch<Paad?>()?.quantidadeControlesAtivos ?? 0;
     return ExcludeFocus(
         child: Row(mainAxisSize: MainAxisSize.min, children: [
       IconButton(

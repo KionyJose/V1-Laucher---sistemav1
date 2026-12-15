@@ -1,256 +1,103 @@
 #include "dualsense_controller.h"
-#include <cstring>
+
 #include <algorithm>
 
-DualSenseController::DualSenseController() {
-    std::memset(&current_state_, 0, sizeof(DualSenseButtonState));
-    std::memset(&previous_state_, 0, sizeof(DualSenseButtonState));
+namespace dualsense {
+namespace {
+
+constexpr std::uint32_t kSonyVendor = 0x054c;
+constexpr std::uint32_t kDualSenseProduct = 0x0ce6;
+constexpr std::uint32_t kDualSenseEdgeProduct = 0x0df2;
+constexpr std::uint8_t kStandardReport = 0x01;
+constexpr std::uint8_t kEnhancedBluetoothReport = 0x31;
+constexpr std::size_t kSimpleSize = 10;
+constexpr std::size_t kUsbSize = 64;
+constexpr std::size_t kEnhancedBluetoothSize = 78;
+constexpr std::uint8_t kBluetoothInputHeader = 0xa1;
+constexpr std::uint32_t kCrc32Polynomial = 0xedb88320;
+
+constexpr std::uint32_t kUp = 1u << 14;
+constexpr std::uint32_t kRight = 1u << 15;
+constexpr std::uint32_t kDown = 1u << 16;
+constexpr std::uint32_t kLeft = 1u << 17;
+constexpr std::array<std::uint32_t, 9> kDpad = {
+    kUp, kUp | kRight, kRight, kRight | kDown, kDown,
+    kDown | kLeft, kLeft, kLeft | kUp, 0,
+};
+
+State DecodeState(const std::uint8_t* axes, const std::uint8_t* buttons) {
+  const auto face = static_cast<std::uint32_t>(buttons[0]);
+  const auto shoulders = static_cast<std::uint32_t>(buttons[1]);
+  const auto system = static_cast<std::uint32_t>(buttons[2]);
+  const auto dpad = kDpad[std::min<std::size_t>(face & 0x0f, kDpad.size() - 1)];
+
+  State state;
+  // Pack the face buttons, shoulders/menus and touchpad click in kButtonNames order.
+  state.buttons = (system & 0x01) | ((face & 0xf0) >> 3) | (shoulders << 5) |
+                  ((system & 0x02) << 12) | dpad;
+  state.sticks = {Stick{axes[0], axes[1]}, Stick{axes[2], axes[3]}};
+  return state;
 }
 
-DualSenseController::~DualSenseController() {
+std::uint32_t UpdateCrc32(std::uint32_t crc, std::uint8_t byte) {
+  crc ^= byte;
+  for (int bit = 0; bit < 8; ++bit) {
+    crc = (crc >> 1) ^ ((crc & 1) != 0 ? kCrc32Polynomial : 0);
+  }
+  return crc;
 }
 
-void DualSenseController::SetPSButtonCallback(PSButtonCallback callback) {
-    ps_button_callback_ = callback;
+bool HasValidBluetoothCrc(const std::uint8_t* data) {
+  constexpr std::size_t crc_offset = kEnhancedBluetoothSize - sizeof(std::uint32_t);
+  auto crc = UpdateCrc32(0xffffffffu, kBluetoothInputHeader);
+  for (std::size_t index = 0; index < crc_offset; ++index) {
+    crc = UpdateCrc32(crc, data[index]);
+  }
+
+  std::uint32_t report_crc = 0;
+  for (std::size_t index = 0; index < sizeof(report_crc); ++index) {
+    report_crc |= static_cast<std::uint32_t>(data[crc_offset + index]) << (8 * index);
+  }
+  return ~crc == report_crc;
 }
 
-void DualSenseController::SetButtonCallback(ButtonCallback callback) {
-    button_callback_ = callback;
+}  // namespace
+
+bool IsSupportedDevice(std::uint32_t vendor, std::uint32_t product) {
+  return vendor == kSonyVendor &&
+         (product == kDualSenseProduct || product == kDualSenseEdgeProduct);
 }
 
-bool DualSenseController::IsDualSenseController(DWORD dataSize) {
-    // DualSense via USB geralmente tem 64 bytes
-    // DualSense via Bluetooth pode ter tamanhos diferentes (78 bytes)
-    return (dataSize == 64 || dataSize == 78);
+std::optional<Report> DecodeReport(const std::uint8_t* data, std::size_t size) {
+  if (size == 0) return std::nullopt;
+
+  // SDL's PS5SimpleStatePacket_t and PS5StatePacketCommon_t define the layouts.
+  // USB and enhanced Bluetooth carry the same state at different offsets.
+  if (data[0] == kEnhancedBluetoothReport && size == kEnhancedBluetoothSize) {
+    if (!HasValidBluetoothCrc(data)) return std::nullopt;
+    return Report{ReportFormat::kBluetoothEnhanced, DecodeState(data + 2, data + 9)};
+  }
+  if (data[0] != kStandardReport) return std::nullopt;
+  if (size == kUsbSize) {
+    return Report{ReportFormat::kUsb, DecodeState(data + 1, data + 8)};
+  }
+  // Windows can return the simple report in a buffer sized for the longest one.
+  if (size == kSimpleSize || size == kEnhancedBluetoothSize) {
+    return Report{ReportFormat::kBluetoothSimple, DecodeState(data + 1, data + 5)};
+  }
+  return std::nullopt;
 }
 
-void DualSenseController::ProcessRawInput(const BYTE* rawData, DWORD dataSize) {
-    if (!rawData || dataSize < 10) {
-        return;
-    }
-    
-    // Salva estado anterior
-    previous_state_ = current_state_;
-    
-    // Parse dos dados HID
-    ParseHIDData(rawData, dataSize);
-    
-    // Notifica callbacks se houver mudanças
-    NotifyCallbacks();
+const char* FormatName(ReportFormat format) {
+  switch (format) {
+    case ReportFormat::kUsb:
+      return "USB";
+    case ReportFormat::kBluetoothSimple:
+      return "Bluetooth simple";
+    case ReportFormat::kBluetoothEnhanced:
+      return "Bluetooth enhanced";
+  }
+  return "unknown";
 }
 
-// Seleciona o parser correto conforme o tamanho do buffer
-void DualSenseController::ParseHIDData(const BYTE* hidBuffer, DWORD dataSize) {
-    if (dataSize == 64) {
-        ParseHIDDataUSB(hidBuffer);
-    } else if (dataSize == 78) {
-        ParseHIDDataBluetooth(hidBuffer);
-    } else {
-        // fallback para USB
-        ParseHIDDataUSB(hidBuffer);
-    }
-}
-
-// Parser para dados USB (cabeado)
-void DualSenseController::ParseHIDDataUSB(const BYTE* hidBuffer) {
-    char debugBuffer[1024];
-    sprintf_s(debugBuffer, "\n========== DUALSENSE HID DEBUG ==========\n");
-    OutputDebugStringA(debugBuffer);
-    sprintf_s(debugBuffer, "Bytes 0x00-0x0F: ");
-    for (int i = 0; i < 16 && i < 64; i++) {
-        char temp[8];
-        sprintf_s(temp, "%02X ", hidBuffer[i]);
-        strcat_s(debugBuffer, temp);
-    }
-    strcat_s(debugBuffer, "\n");
-    OutputDebugStringA(debugBuffer);
-    sprintf_s(debugBuffer, "Byte 0x07 (Buttons+DPad): 0x%02X\n", hidBuffer[0x07]);
-    OutputDebugStringA(debugBuffer);
-    sprintf_s(debugBuffer, "Byte 0x08 (Buttons A)    : 0x%02X\n", hidBuffer[0x08]);
-    OutputDebugStringA(debugBuffer);
-    sprintf_s(debugBuffer, "Byte 0x09 (Buttons B-PS) : 0x%02X <-- PS Button\n", hidBuffer[0x09]);
-    OutputDebugStringA(debugBuffer);
-    sprintf_s(debugBuffer, "=========================================\n\n");
-    OutputDebugStringA(debugBuffer);
-
-    // Analógicos (converte de unsigned para signed)
-    if (hidBuffer[0x00] != 0xFF) {
-        current_state_.left_stick_x = (int8_t)(hidBuffer[0x00] - 128);
-        current_state_.left_stick_y = (int8_t)((hidBuffer[0x01] - 127) * -1);
-        current_state_.right_stick_x = (int8_t)(hidBuffer[0x02] - 128);
-        current_state_.right_stick_y = (int8_t)((hidBuffer[0x03] - 127) * -1);
-    }
-
-    current_state_.left_trigger = hidBuffer[0x04];
-    current_state_.right_trigger = hidBuffer[0x05];
-
-    uint8_t buttonsAndDpad = hidBuffer[0x07];
-    current_state_.square = (buttonsAndDpad & DS_BTX_SQUARE) != 0;
-    current_state_.cross = (buttonsAndDpad & DS_BTX_CROSS) != 0;
-    current_state_.circle = (buttonsAndDpad & DS_BTX_CIRCLE) != 0;
-    current_state_.triangle = (buttonsAndDpad & DS_BTX_TRIANGLE) != 0;
-
-    uint8_t dpad = buttonsAndDpad & 0x0F;
-    current_state_.dpad_left = false;
-    current_state_.dpad_right = false;
-    current_state_.dpad_up = false;
-    current_state_.dpad_down = false;
-    switch (dpad) {
-        case 0x0: current_state_.dpad_up = true; break;
-        case 0x1: current_state_.dpad_right = true; current_state_.dpad_up = true; break;
-        case 0x2: current_state_.dpad_right = true; break;
-        case 0x3: current_state_.dpad_right = true; current_state_.dpad_down = true; break;
-        case 0x4: current_state_.dpad_down = true; break;
-        case 0x5: current_state_.dpad_left = true; current_state_.dpad_down = true; break;
-        case 0x6: current_state_.dpad_left = true; break;
-        case 0x7: current_state_.dpad_left = true; current_state_.dpad_up = true; break;
-        default: break;
-    }
-
-    uint8_t buttonsA = hidBuffer[0x08];
-    current_state_.left_bumper = (buttonsA & DS_BTN_A_LEFT_BUMPER) != 0;
-    current_state_.right_bumper = (buttonsA & DS_BTN_A_RIGHT_BUMPER) != 0;
-    current_state_.left_trigger_button = (buttonsA & DS_BTN_A_LEFT_TRIGGER) != 0;
-    current_state_.right_trigger_button = (buttonsA & DS_BTN_A_RIGHT_TRIGGER) != 0;
-    current_state_.select_button = (buttonsA & DS_BTN_A_SELECT) != 0;
-    current_state_.menu_button = (buttonsA & DS_BTN_A_MENU) != 0;
-    current_state_.left_stick_button = (buttonsA & DS_BTN_A_LEFT_STICK) != 0;
-    current_state_.right_stick_button = (buttonsA & DS_BTN_A_RIGHT_STICK) != 0;
-
-    uint8_t buttonsB = hidBuffer[0x09];
-    current_state_.ps_button = (buttonsB & DS_BTN_B_PS_BUTTON) != 0;
-    current_state_.touchpad_button = (buttonsB & DS_BTN_B_PAD_BUTTON) != 0;
-    current_state_.mic_button = (buttonsB & DS_BTN_B_MIC_BUTTON) != 0;
-
-    if (buttonsA != 0 || buttonsB != 0) {
-        sprintf_s(debugBuffer, "[BOTÕES] A=0x%02X (L1:%d R1:%d L2:%d R2:%d Share:%d Options:%d L3:%d R3:%d) | B=0x%02X (PS:%d Touch:%d Mic:%d)\n",
-                  buttonsA,
-                  current_state_.left_bumper,
-                  current_state_.right_bumper,
-                  current_state_.left_trigger_button,
-                  current_state_.right_trigger_button,
-                  current_state_.select_button,
-                  current_state_.menu_button,
-                  current_state_.left_stick_button,
-                  current_state_.right_stick_button,
-                  buttonsB,
-                  current_state_.ps_button,
-                  current_state_.touchpad_button,
-                  current_state_.mic_button);
-        OutputDebugStringA(debugBuffer);
-    }
-}
-
-// Parser para dados Bluetooth
-void DualSenseController::ParseHIDDataBluetooth(const BYTE* hidBuffer) {
-    // O report Bluetooth do DualSense tem um header extra de 2 bytes:
-    // Byte 0: Report ID (0x31)
-    // Byte 1: Contador de sequência
-    // Os dados reais começam no offset 2
-    const BYTE* data = hidBuffer + 2;
-
-    char debugBuffer[1024];
-    sprintf_s(debugBuffer, "\n========== DUALSENSE HID DEBUG (BT) ==========\n");
-    OutputDebugStringA(debugBuffer);
-    sprintf_s(debugBuffer, "Bytes 0x00-0x0F: ");
-    for (int i = 0; i < 16 && i < 76; i++) {
-        char temp[8];
-        sprintf_s(temp, "%02X ", data[i]);
-        strcat_s(debugBuffer, temp);
-    }
-    strcat_s(debugBuffer, "\n");
-    OutputDebugStringA(debugBuffer);
-
-    if (data[0x00] != 0xFF) {
-        current_state_.left_stick_x = (int8_t)(data[0x00] - 128);
-        current_state_.left_stick_y = (int8_t)((data[0x01] - 127) * -1);
-        current_state_.right_stick_x = (int8_t)(data[0x02] - 128);
-        current_state_.right_stick_y = (int8_t)((data[0x03] - 127) * -1);
-    }
-    current_state_.left_trigger = data[0x04];
-    current_state_.right_trigger = data[0x05];
-
-    uint8_t buttonsAndDpad = data[0x07];
-    current_state_.square = (buttonsAndDpad & DS_BTX_SQUARE) != 0;
-    current_state_.cross = (buttonsAndDpad & DS_BTX_CROSS) != 0;
-    current_state_.circle = (buttonsAndDpad & DS_BTX_CIRCLE) != 0;
-    current_state_.triangle = (buttonsAndDpad & DS_BTX_TRIANGLE) != 0;
-
-    uint8_t dpad = buttonsAndDpad & 0x0F;
-    current_state_.dpad_left = false;
-    current_state_.dpad_right = false;
-    current_state_.dpad_up = false;
-    current_state_.dpad_down = false;
-    switch (dpad) {
-        case 0x0: current_state_.dpad_up = true; break;
-        case 0x1: current_state_.dpad_right = true; current_state_.dpad_up = true; break;
-        case 0x2: current_state_.dpad_right = true; break;
-        case 0x3: current_state_.dpad_right = true; current_state_.dpad_down = true; break;
-        case 0x4: current_state_.dpad_down = true; break;
-        case 0x5: current_state_.dpad_left = true; current_state_.dpad_down = true; break;
-        case 0x6: current_state_.dpad_left = true; break;
-        case 0x7: current_state_.dpad_left = true; current_state_.dpad_up = true; break;
-        default: break;
-    }
-
-    uint8_t buttonsA = data[0x08];
-    current_state_.left_bumper = (buttonsA & DS_BTN_A_LEFT_BUMPER) != 0;
-    current_state_.right_bumper = (buttonsA & DS_BTN_A_RIGHT_BUMPER) != 0;
-    current_state_.left_trigger_button = (buttonsA & DS_BTN_A_LEFT_TRIGGER) != 0;
-    current_state_.right_trigger_button = (buttonsA & DS_BTN_A_RIGHT_TRIGGER) != 0;
-    current_state_.select_button = (buttonsA & DS_BTN_A_SELECT) != 0;
-    current_state_.menu_button = (buttonsA & DS_BTN_A_MENU) != 0;
-    current_state_.left_stick_button = (buttonsA & DS_BTN_A_LEFT_STICK) != 0;
-    current_state_.right_stick_button = (buttonsA & DS_BTN_A_RIGHT_STICK) != 0;
-
-    uint8_t buttonsB = data[0x09];
-    current_state_.ps_button = (buttonsB & DS_BTN_B_PS_BUTTON) != 0;
-    current_state_.touchpad_button = (buttonsB & DS_BTN_B_PAD_BUTTON) != 0;
-    current_state_.mic_button = (buttonsB & DS_BTN_B_MIC_BUTTON) != 0;
-
-    if (buttonsA != 0 || buttonsB != 0) {
-        sprintf_s(debugBuffer, "[BOTÕES BT] A=0x%02X (L1:%d R1:%d L2:%d R2:%d Share:%d Options:%d L3:%d R3:%d) | B=0x%02X (PS:%d Touch:%d Mic:%d)\n",
-                  buttonsA,
-                  current_state_.left_bumper,
-                  current_state_.right_bumper,
-                  current_state_.left_trigger_button,
-                  current_state_.right_trigger_button,
-                  current_state_.select_button,
-                  current_state_.menu_button,
-                  current_state_.left_stick_button,
-                  current_state_.right_stick_button,
-                  buttonsB,
-                  current_state_.ps_button,
-                  current_state_.touchpad_button,
-                  current_state_.mic_button);
-        OutputDebugStringA(debugBuffer);
-    }
-}
-
-void DualSenseController::NotifyCallbacks() {
-    // Callback específico do botão PS (SOMENTE byte 0x09, bit 0x01)
-    if (ps_button_callback_ && current_state_.ps_button != previous_state_.ps_button) {
-        // Debug: confirma qual botão mudou
-        char logMsg[256];
-        sprintf_s(logMsg, "✅ PS BUTTON CALLBACK: %s (was:%d now:%d)\n", 
-                  current_state_.ps_button ? "PRESSED" : "RELEASED",
-                  previous_state_.ps_button,
-                  current_state_.ps_button);
-        OutputDebugStringA(logMsg);
-        ps_button_callback_(current_state_.ps_button);
-    }
-    
-    // Callback geral de botões (se qualquer botão mudou)
-    if (button_callback_) {
-        bool any_change = false;
-        
-        // Verifica se houve mudança em qualquer botão
-        if (std::memcmp(&current_state_, &previous_state_, sizeof(DualSenseButtonState)) != 0) {
-            any_change = true;
-        }
-        
-        if (any_change) {
-            button_callback_(current_state_);
-        }
-    }
-}
+}  // namespace dualsense

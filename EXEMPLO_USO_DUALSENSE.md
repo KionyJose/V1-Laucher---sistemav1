@@ -1,5 +1,7 @@
 # 🎮 Como Usar Todos os Botões do DualSense
 
+> Exemplo histórico. O canal e a integração em uso estão descritos no [guia atual do DualSense](windows/runner/DUALSENSE_README.md).
+
 ## 1. Inicializar (no main.dart ou initState)
 
 ```dart

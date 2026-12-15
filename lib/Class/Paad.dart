@@ -10,15 +10,16 @@ import 'package:v1_game/Metodos/nav_mouse_watcher.dart';
 
 import '../Controllers/JanelaCtrl.dart';
 
+import 'analog_navigation.dart';
 import 'bruta.dart';
 import 'pad_interface_router.dart';
+import 'xinput_analog_navigation.dart';
 
 class Paad with ChangeNotifier{
   final interfaceRouter = PadInterfaceRouter();
   // Constantes de configuração
   static const int ZONA_MORTA_MOUSE = 3000;
   static const int ZONA_MORTA_SCROLL = 4000;
-  static const int MAX_VALOR_ANALOGICO = 32768;
   static const int VELOCIDADE_MIN_MOUSE = 1;
   static const int VELOCIDADE_MAX_MOUSE = 45;
   static const int VELOCIDADE_MIN_SCROLL = 15;
@@ -35,11 +36,14 @@ class Paad with ChangeNotifier{
   bool comandoAtivo = true;
   bool isMouse = false;
   bool padPs = true;
+  int get quantidadeControlesAtivos =>
+      padPs ? RawInputGamepad.dualSenseCount.value : controlesAtivos.length;
   bool teclando = false;
-  int _analogicoEsqX = 0;
-  int _analogicoEsqY = 0;
+  final _navegacaoDualSense = AnalogNavigation();
+  late final _navegacaoXInput = XInputAnalogNavigation(_enviarDirecaoAnalogica);
+  Timer? _buscaControles;
+  bool _disposed = false;
   DateTime? _ultimaTentativaFoco;
-  DateTime? _ultimoClickAnalogico;
   
   // Throttle para analógicos
   // DateTime? _ultimoMovimentoMouse;
@@ -47,44 +51,44 @@ class Paad with ChangeNotifier{
 
   Paad({required bool escutar, required this.janelaCtrl}){
     if(escutar) escutaPaadsAsync();
-    RawInputGamepad.escutarBotaoGuide((evento) => escutaClickPaad(evento));
-    RawInputGamepad.escutarBotoesDualSense((botao, press) => press == padPs ? escutaClickPaad(botao) : null);
-    RawInputGamepad.escutarAnalogicosDualSense((stick, x, y, valorX, valorY) {
-      if(!padPs) return;
-      _escutaAnalogicoEsquerdo(
-        (x * MAX_VALOR_ANALOGICO).round(),
-        (-y * MAX_VALOR_ANALOGICO).round(),
-      );
-    });
+    RawInputGamepad.onXboxGuidePressed = _receberGuideXbox;
+    RawInputGamepad.onDualSensePressed = _receberBotaoDualSense;
+    RawInputGamepad.onDualSenseLeftStick = _receberAnalogicoDualSense;
+    RawInputGamepad.dualSenseCount.addListener(_atualizarConexaoDualSense);
   }
 
-  void _atualizaAnalogicoXInput(String eixo, dynamic value) {
-    final num valor = value is num ? value : (num.tryParse(value.toString()) ?? 0);
-    final normalizado = valor.abs() <= 1
-        ? (valor * MAX_VALOR_ANALOGICO).round()
-        : valor.round();
-    if (eixo == "X") _analogicoEsqX = normalizado;
-    if (eixo == "Y") _analogicoEsqY = normalizado;
-    _escutaAnalogicoEsquerdo(_analogicoEsqX, _analogicoEsqY);
+  void _receberGuideXbox() => escutaClickPaad('GUIDE');
+
+  void _receberBotaoDualSense(String comando) {
+    if (padPs) escutaClickPaad(comando);
   }
 
-  void _escutaAnalogicoEsquerdo(int x, int y) {
-    final absX = x.abs();
-    final absY = y.abs();
-    if (absX < 10000 && absY < 10000) return;
-
-    final agora = DateTime.now();
-    if (_ultimoClickAnalogico != null &&
-        agora.difference(_ultimoClickAnalogico!) <
-            const Duration(milliseconds: 200)) {
+  void _receberAnalogicoDualSense(int x, int y, bool reset) {
+    if (_disposed || !padPs) return;
+    if (reset) {
+      _navegacaoDualSense.update(0, 0);
       return;
     }
+    final direcao = _navegacaoDualSense.update(x, y);
+    if (direcao != null) _enviarDirecaoAnalogica(direcao);
+  }
 
-    final direcao = absX >= absY
-        ? (x > 0 ? "DIREITA" : "ESQUERDA")
-        : (y > 0 ? "CIMA" : "BAIXO");
-    _ultimoClickAnalogico = agora;
-    escutaClickPaad(direcao);
+  void _atualizarConexaoDualSense() {
+    if (_disposed || !padPs) return;
+    if (RawInputGamepad.dualSenseCount.value == 0) {
+      _navegacaoDualSense.update(0, 0);
+    }
+    notifyListeners();
+  }
+
+  void _enviarDirecaoAnalogica(AnalogNavigationDirection direcao) {
+    final comando = switch (direcao) {
+      AnalogNavigationDirection.up => 'CIMA',
+      AnalogNavigationDirection.down => 'BAIXO',
+      AnalogNavigationDirection.left => 'ESQUERDA',
+      AnalogNavigationDirection.right => 'DIREITA',
+    };
+    escutaClickPaad(comando);
   }
 
 
@@ -98,6 +102,7 @@ class Paad with ChangeNotifier{
   }
   
   escutaClickPaad(String event) async {
+    if (_disposed) return;
     // ⚡ Bloqueia entrada se o modo mouse (rastro) do Nav estiver ativo
     if (NavMouseWatcher.isNavMouseActive) {
       if (event == "GUIDE" || event == "SELECT" || event == "START") {
@@ -108,8 +113,6 @@ class Paad with ChangeNotifier{
     }
 
     // debugPrint(event);
-    if(controlesAtivos.isEmpty) padPs =true;
-    if(controlesAtivos.isNotEmpty)  padPs =false;
     if(event == "GUIDE"){
       janelaCtrl.telaPresaReverse(estado: false, usarEstado: true);
       //  Timmer
@@ -125,7 +128,7 @@ class Paad with ChangeNotifier{
     // if(isMouse) return MouseCtrl.mouseAdapt(event, teclando);
     if (event.isEmpty) return;
     click = event;
-    if(await naTela() && !delay) {
+    if (await naTela() && !_disposed && !delay) {
       if (interfaceRouter.dispatch(event)) {
         click = '';
         return;
@@ -299,11 +302,17 @@ class Paad with ChangeNotifier{
 
   
   escutaPaadsAsync(){
+    if (_disposed) return;
     debugPrint("Procurando controles");
     List<Controller> listCtrl = List.empty(growable: true);
     XInputManager.enableXInput(); // usando pugin xinput_gamepad
     
-    for (int controllerIndex in ControllersManager.getIndexConnectedControllers()) {
+    final indicesConectados = ControllersManager.getIndexConnectedControllers();
+    if (!padPs && indicesConectados.isEmpty) _navegacaoDualSense.update(0, 0);
+    padPs = indicesConectados.isEmpty;
+    _navegacaoXInput.updateSlots(indicesConectados);
+
+    for (final controllerIndex in indicesConectados) {
       final Controller controller = Controller(index: controllerIndex, buttonMode: ButtonMode.PRESS);
 
       
@@ -334,10 +343,6 @@ class Paad with ChangeNotifier{
       controller.variableKeysMapping = {
         VariableControllerKey.LEFT_TRIGGER: (value) => escutaClickPaad("LT-$value"),
         VariableControllerKey.RIGHT_TRIGGER: (value) => escutaClickPaad("RT-$value"),
-
-
-        VariableControllerKey.THUMB_LX: (value) => _atualizaAnalogicoXInput("X", value),
-        VariableControllerKey.THUMB_LY: (value) => _atualizaAnalogicoXInput("Y", value),
       };
       // Detectar soltura de botões
       controller.onReleaseButton = (button) => escutaClickPaad("");
@@ -362,8 +367,27 @@ class Paad with ChangeNotifier{
       controlesAtivos.addAll(listCtrl);
       notifyListeners();
     }
-    Future.delayed(const Duration(seconds: 5), () => escutaPaadsAsync());
-  } 
+    _buscaControles?.cancel();
+    _buscaControles = Timer(const Duration(seconds: 5), escutaPaadsAsync);
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    RawInputGamepad.dualSenseCount.removeListener(_atualizarConexaoDualSense);
+    if (RawInputGamepad.onXboxGuidePressed == _receberGuideXbox) {
+      RawInputGamepad.onXboxGuidePressed = null;
+    }
+    if (RawInputGamepad.onDualSensePressed == _receberBotaoDualSense) {
+      RawInputGamepad.onDualSensePressed = null;
+    }
+    if (RawInputGamepad.onDualSenseLeftStick == _receberAnalogicoDualSense) {
+      RawInputGamepad.onDualSenseLeftStick = null;
+    }
+    _buscaControles?.cancel();
+    _navegacaoXInput.dispose();
+    super.dispose();
+  }
 
 
 

@@ -2,11 +2,15 @@
 #define RUNNER_FLUTTER_WINDOW_H_
 
 #include <flutter/dart_project.h>
+#include <flutter/encodable_value.h>
 #include <flutter/flutter_view_controller.h>
+#include <flutter/method_channel.h>
 
 #include <memory>
 
 #include "win32_window.h"
+
+class RawInputGamepad;
 
 // A window that does nothing but host a Flutter view.
 class FlutterWindow : public Win32Window {
@@ -28,25 +32,16 @@ class FlutterWindow : public Win32Window {
 
   // The Flutter instance hosted by this window.
   std::unique_ptr<flutter::FlutterViewController> flutter_controller_;
-  
-  // ===== MÉTODOS DE CONFIGURAÇÃO =====
+
+  std::unique_ptr<RawInputGamepad> raw_input_gamepad_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> canal_botao_guide_;
+
   void ConfigurarCanalComunicacaoFlutter();
-  void RegistrarEntradaBrutaGamepad();
-  
-  // ===== MÉTODOS DE PROCESSAMENTO DE ENTRADA =====
-  void ProcessarEntradaBrutaControle(LPARAM lparam);
-  void ProcessarControleXbox(BYTE* dadosBrutos, DWORD tamanho);
-  void ProcessarControleDualSense(BYTE* dadosBrutos, DWORD tamanho);
-  void ProcessarControleDualSenseBluetooth(BYTE* dadosBrutos, DWORD tamanho);
-  
-  // ===== MÉTODOS DE ENVIO PARA FLUTTER =====
-  void EnviarBotaoGuideParaFlutter(const char* tipoControle, int indiceByte, bool pressionado);
-  void EnviarDadosBrutosParaFlutter(BYTE byte7, BYTE byte8, BYTE byte9);
-  void EnviarBotaoDualSenseParaFlutter(const char* nomeBotao, bool pressionado);
-  void EnviarAnalogicoParaFlutter(const char* nomeStick, BYTE x, BYTE y);
-  
-  // ===== MÉTODOS DE CALLBACK =====
-  void ConfigurarCallbackBotaoPS();
+  bool RegistrarEntradaBrutaGamepad();
+  void EnviarBotaoGuideParaFlutter(bool pressed, bool canceled);
+  void EnviarBotaoDualSenseParaFlutter(const char* button, bool pressed, bool canceled);
+  void EnviarAnalogicoParaFlutter(const char* stick, BYTE x, BYTE y, bool reset);
+  void EnviarConexaoDualSenseParaFlutter(int count);
 };
 
 #endif  // RUNNER_FLUTTER_WINDOW_H_

@@ -1,131 +1,73 @@
-// ignore_for_file: file_names, non_constant_identifier_names
-
-import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
-/// Classe para capturar botões especiais (Xbox Guide, PlayStation Home)
-/// usando Method Channel para comunicação com código nativo Windows
+/// Traduz os eventos Raw Input do runner para os comandos do launcher.
 class RawInputGamepad {
-  static const MethodChannel _channel = MethodChannel('gamepad_guide_button');
-  
-  /// Callback chamado quando o botão Guide/Home é pressionado
-  static Function(String)? onGuideButton;
-  
-  /// Callback chamado quando qualquer botão do DualSense é pressionado/solto
-  static Function(String botao, bool pressionado)? onDualSenseButton;
-  
-  /// Callback chamado quando os analógicos do DualSense são movidos
-  /// valorX e valorY são no formato XInput (-32768 a 32767)
-  static Function(String stick, double x, double y, int valorX, int valorY)? onDualSenseAnalog;
-  
-  /// Inicializa o listener do botão Guide
+  static const _channel = MethodChannel('gamepad_guide_button');
+  static final _dualSenseCount = ValueNotifier<int>(0);
+  static bool _registrado = false;
+
+  static ValueListenable<int> get dualSenseCount => _dualSenseCount;
+  static VoidCallback? onXboxGuidePressed;
+  static void Function(String comando)? onDualSensePressed;
+  static void Function(int x, int y, bool reset)? onDualSenseLeftStick;
+
+  static const _launcherButtons = {
+    'X': '1',
+    'A': '2',
+    'B': '3',
+    'Y': '4',
+    'UP': 'CIMA',
+    'DOWN': 'BAIXO',
+    'LEFT': 'ESQUERDA',
+    'RIGHT': 'DIREITA',
+  };
+
   static Future<void> inicializar() async {
+    if (_registrado) return;
+
+    // A enumeração de controles conectados pode chegar durante o registro.
+    _channel.setMethodCallHandler(_handleMethodCall);
     try {
-      // Registra Raw Input no lado nativo
-      final bool sucesso = await _channel.invokeMethod('registerRawInput');
-      
-      if (sucesso) {
-        debugPrint('✓ Raw Input registrado para capturar botão Xbox/PS');
-        
-        // Configura listener para receber eventos
-        _channel.setMethodCallHandler(_handleMethodCall);
-      } else {
-        debugPrint('✗ Falha ao registrar Raw Input');
-      }
-    } catch (e) {
-      debugPrint('Erro ao inicializar Raw Input: $e');
+      _registrado =
+          await _channel.invokeMethod<bool>('registerRawInput') ?? false;
+      if (!_registrado) debugPrint('[GAMEPAD] Falha ao registrar Raw Input');
+    } on PlatformException catch (error) {
+      debugPrint('[GAMEPAD] Falha ao registrar Raw Input: ${error.message}');
+    } on MissingPluginException catch (error) {
+      debugPrint('[GAMEPAD] Canal Raw Input indisponível: ${error.message}');
     }
   }
-  
-  /// Handler para eventos vindos do código nativo
-  static Future<dynamic> _handleMethodCall(MethodCall call) async {
-    switch (call.method) {
-      case 'onDualSenseButton':
-        // Novo evento: botão individual do DualSense
-        final args = call.arguments as Map;
-        String botao = args['button'] as String;
-        final pressionado = args['pressed'] as bool;
-        // Lista EXATA de eventos a ignorar (fornecidos por você)
 
-        if(!pressionado) botao = '';
-        // debugPrint('🎮 DualSense: $botao ${pressionado ? "PRESSIONADO" : "SOLTO"}');
-        if (botao == "GUIDE" && pressionado) return onGuideButton?.call('GUIDE');
-        onDualSenseButton?.call(botao, true);
+  static Future<void> _handleMethodCall(MethodCall call) async {
+    switch (call.method) {
+      case 'onDualSenseConnectionChanged':
+        _dualSenseCount.value = call.arguments as int;
         break;
-      
-      case 'onDualSenseAnalog':
-        // Novo evento: movimento dos analógicos
+      case 'onDualSenseButton':
         final args = call.arguments as Map;
-        final stick = args['stick'] as String;
-        final x = args['x'] as double;
-        final y = args['y'] as double;
-        final rawX = args['rawX'] as int;
-        final rawY = args['rawY'] as int;
-        
-        // Converter para valores int de -32768 a 32767 (formato XInput)
-        final int valorX = (x * 32768).round();
-        // inverter o valor de y de positivo pra negativo caso necessarios se nao o inverso
-        final int valorY = (-y * 32768).round();
-        
-        debugPrint('🕹️ $stick: X=$x Y=$y (raw: $rawX, $rawY)');
-        onDualSenseAnalog?.call(stick, x, y, valorX, valorY);
+        if (args['pressed'] == true && args['canceled'] != true) {
+          final button = args['button'] as String;
+          onDualSensePressed?.call(_launcherButtons[button] ?? button);
+        }
         break;
-        
+      case 'onDualSenseAnalog':
+        final args = call.arguments as Map;
+        if (args['stick'] == 'L') {
+          // HID usa Y positivo para baixo. O launcher padroniza Y positivo para cima.
+          onDualSenseLeftStick?.call(
+            args['rawX'] as int,
+            -(args['rawY'] as int),
+            args['reset'] == true,
+          );
+        }
+        break;
       case 'onGuideButtonPressed':
         final args = call.arguments as Map?;
-        final controller = args?['controller'] ?? 'unknown';
-        final byte = args?['byte'] ?? 'unknown';
-        // print( '🎮 Botão Guide pressionado no controlador: $controller (byte $byte)' );
-        if(controller == "Xbox" && byte == 12) {
-          debugPrint('   ✅ Xbox Controller - Guide Button (byte 12)');
-          onGuideButton?.call('GUIDE');
+        if (args?['controller'] == 'Xbox' && args?['byte'] == 12) {
+          onXboxGuidePressed?.call();
         }
-        break;        
-      default: break;
+        break;
     }
   }
-  
-  /// Define o callback para quando o botão Guide for pressionado
-  static void escutarBotaoGuide(Function(String) callback) {
-    onGuideButton = callback;
-  }
-  
-  /// Define o callback para todos os botões do DualSense
-  static void escutarBotoesDualSense(Function(String botao, bool pressionado) callback) {
-    onDualSenseButton = callback;
-  }
-  
-  /// Define o callback para os analógicos do DualSense
-  /// valorX e valorY são no formato XInput (-32768 a 32767)
-  static void escutarAnalogicosDualSense(Function(String stick, double x, double y, int valorX, int valorY) callback) {
-    onDualSenseAnalog = callback;
-  }
 }
-
-// ============================================================================
-// INSTRUÇÕES DE USO:
-// ============================================================================
-//
-// 1. No main.dart, inicialize antes de runApp:
-//
-//    void main() async {
-//      WidgetsFlutterBinding.ensureInitialized();
-//      await RawInputGamepad.inicializar();
-//      runApp(MyApp());
-//    }
-//
-// 2. Em Paad.dart (ou onde quiser escutar), configure o callback:
-//
-//    RawInputGamepad.escutarBotaoGuide((evento) {
-//      debugPrint('Botão Guide detectado: $evento');
-//      if(evento == 'GUIDE') {
-//        // Ação quando pressionar
-//        SonsSistema.cheat();
-//        // Exemplo: voltar para tela inicial
-//      }
-//    });
-//
-// 3. IMPORTANTE: Implemente o código C++ em flutter_window.cpp
-//    (veja próximo arquivo que vou criar)
-//
-// ============================================================================

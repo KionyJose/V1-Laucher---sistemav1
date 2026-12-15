@@ -1,5 +1,7 @@
 # 📚 Estrutura do Código - Sistema de Captura de Botões
 
+> Registro da implementação anterior. Veja o [guia atual do DualSense](DUALSENSE_README.md) para os arquivos e formatos em uso.
+
 ## 🎯 Visão Geral
 
 Este sistema captura os botões Guide/PS dos controles Xbox e DualSense e envia para o Flutter.

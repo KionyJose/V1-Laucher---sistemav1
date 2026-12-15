@@ -15,7 +15,7 @@ class LauncherHeader extends StatelessWidget implements PreferredSizeWidget {
   @override
   Widget build(BuildContext context) {
     final janela = context.watch<JanelaCtrl?>();
-    final pads = context.watch<Paad?>()?.controlesAtivos.length ?? 0;
+    final pads = context.watch<Paad?>()?.quantidadeControlesAtivos ?? 0;
     return ExcludeFocus(
         child: SafeArea(
       bottom: false,

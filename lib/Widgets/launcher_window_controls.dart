@@ -17,7 +17,7 @@ class LauncherWindowControls extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Consumer2<JanelaCtrl, Paad>(
         builder: (context, janela, pad, _) {
-          final count = pad.controlesAtivos.length;
+          final count = pad.quantidadeControlesAtivos;
           final scale = slim ? LauncherWindowController.slimScale : 1.0;
           return Align(
             alignment: slim ? Alignment.bottomRight : Alignment.topRight,
