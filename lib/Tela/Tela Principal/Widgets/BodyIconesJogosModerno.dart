@@ -19,6 +19,10 @@ const _corBorda = Color(0x30FFFFFF);
 const _bgEscuro = Color(0xFF06040F);
 
 class BodyIconesJogosModerno extends StatefulWidget {
+  static const _fracaoTopo = 0.50;
+  static const _fracaoNoticias = 0.28;
+  static const fracaoVideos = 1 - _fracaoTopo - _fracaoNoticias;
+
   final PrincipalCtrl ctrl;
   final double tamanhoBloco;
   //   final Widget Function(PrincipalCtrl ctrl, int index, double tamanho)
@@ -108,9 +112,19 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
       color: _bgEscuro,
       child: Column(
         children: [
-          _buildTop(size),
-          _buildMid(size),
-          Expanded(child: _buildBottom(size)),
+          ExcludeFocus(excluding: ctrl.videoAtivo, child: _buildTop(size)),
+          ExcludeFocus(excluding: ctrl.videoAtivo, child: _buildMid(size)),
+          Expanded(
+            child: AnimatedOpacity(
+              opacity: ctrl.imersaoVideos ? 0 : 1,
+              duration: const Duration(seconds: 2),
+              curve: Curves.easeInOut,
+              child: IgnorePointer(
+                ignoring: ctrl.imersaoVideos,
+                child: _buildBottom(size),
+              ),
+            ),
+          ),
         ],
       ),
     );
@@ -121,7 +135,7 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
   // ════════════════════════════════════════════════════════════════════════════
   Widget _buildTop(Size size) {
     final item = ctrl.listIconsInicial.isEmpty ? null : ctrl.listIconsInicial[ctrl.selectedIndexIcone];
-    final h = size.height * 0.50;
+    final h = size.height * BodyIconesJogosModerno._fracaoTopo;
 
     return SizedBox(
       width: size.width,
@@ -427,7 +441,7 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
   // SEÇÃO 2 — NOTÍCIAS
   // ════════════════════════════════════════════════════════════════════════════
   Widget _buildMid(Size size) => SizedBox(
-        height: size.height * 0.28,
+        height: size.height * BodyIconesJogosModerno._fracaoNoticias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -761,6 +775,8 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
           Expanded(
             child: FocusScope(
               node: ctrl.focusScopeVideos,
+              skipTraversal: ctrl.imersaoVideos,
+              descendantsAreTraversable: !ctrl.imersaoVideos,
               child: ListView.builder(
                 scrollDirection: Axis.horizontal,
                 padding: const EdgeInsets.symmetric(horizontal: 44),
@@ -778,100 +794,103 @@ class _BodyIconesJogosModernoState extends State<BodyIconesJogosModerno> {
                         ctrl.focusScope = ctrl.focusScopeVideos;
                         ctrl.attTela();
                       },
-                    child: AnimatedContainer(
-                      duration: const Duration(milliseconds: 160),
-                      width: foco ? 260 : 190,
-                      margin: const EdgeInsets.only(right: 14, bottom: 8),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: foco ? _corA : Colors.transparent,
-                          width: 2,
+                    child: GestureDetector(
+                      onTap: () => unawaited(ctrl.abrirVideoPrincipal(i)),
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 160),
+                        width: foco ? 260 : 190,
+                        margin: const EdgeInsets.only(right: 14, bottom: 8),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(14),
+                          border: Border.all(
+                            color: foco ? _corA : Colors.transparent,
+                            width: 2,
+                          ),
+                          boxShadow: foco
+                              ? [BoxShadow(
+                                  color: _corA.withValues(alpha: 0.55),
+                                  blurRadius: 24)]
+                              : null,
                         ),
-                        boxShadow: foco
-                            ? [BoxShadow(
-                                color: _corA.withValues(alpha: 0.55),
-                                blurRadius: 24)]
-                            : null,
-                      ),
-                      child: ClipRRect(
-                        borderRadius: BorderRadius.circular(13),
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            Image.network(v.capaM,
-                                fit: BoxFit.cover,
-                                errorBuilder: (_, __, ___) =>
-                                    Container(color: Colors.white10)),
-                            if (foco)
-                              Container(color: Colors.black45),
-                            // Ícone de play centralizado
-                            Center(
-                              child: AnimatedOpacity(
-                                opacity: foco ? 1.0 : 0.0,
-                                duration: const Duration(milliseconds: 160),
+                        child: ClipRRect(
+                          borderRadius: BorderRadius.circular(13),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Image.network(v.capaM,
+                                  fit: BoxFit.cover,
+                                  errorBuilder: (_, __, ___) =>
+                                      Container(color: Colors.white10)),
+                              if (foco)
+                                Container(color: Colors.black45),
+                              // Ícone de play centralizado
+                              Center(
+                                child: AnimatedOpacity(
+                                  opacity: foco ? 1.0 : 0.0,
+                                  duration: const Duration(milliseconds: 160),
+                                  child: Container(
+                                    padding: const EdgeInsets.all(12),
+                                    decoration: BoxDecoration(
+                                      shape: BoxShape.circle,
+                                      color: _corA.withValues(alpha: 0.9),
+                                      boxShadow: const [
+                                        BoxShadow(
+                                            color: _corA, blurRadius: 24)
+                                      ],
+                                    ),
+                                    child: const Icon(
+                                        Icons.play_arrow_rounded,
+                                        color: Colors.white,
+                                        size: 30),
+                                  ),
+                                ),
+                              ),
+                              // Gradiente + título
+                              Align(
+                                alignment: Alignment.bottomLeft,
                                 child: Container(
-                                  padding: const EdgeInsets.all(12),
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(9),
+                                  decoration: const BoxDecoration(
+                                    gradient: LinearGradient(
+                                      begin: Alignment.bottomCenter,
+                                      end: Alignment.topCenter,
+                                      colors: [Colors.black87, Colors.transparent],
+                                    ),
+                                  ),
+                                  child: Text(
+                                    v.titulo,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.w500),
+                                  ),
+                                ),
+                              ),
+                              // Badge canal
+                              Positioned(
+                                top: 7,
+                                right: 7,
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 7, vertical: 3),
                                   decoration: BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: _corA.withValues(alpha: 0.9),
-                                    boxShadow: const [
-                                      BoxShadow(
-                                          color: _corA, blurRadius: 24)
-                                    ],
+                                    color: Colors.black54,
+                                    borderRadius: BorderRadius.circular(20),
                                   ),
-                                  child: const Icon(
-                                      Icons.play_arrow_rounded,
-                                      color: Colors.white,
-                                      size: 30),
-                                ),
-                              ),
-                            ),
-                            // Gradiente + título
-                            Align(
-                              alignment: Alignment.bottomLeft,
-                              child: Container(
-                                width: double.infinity,
-                                padding: const EdgeInsets.all(9),
-                                decoration: const BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.bottomCenter,
-                                    end: Alignment.topCenter,
-                                    colors: [Colors.black87, Colors.transparent],
+                                  child: Text(
+                                    v.canal,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(
+                                        color: Colors.white70, fontSize: 8),
                                   ),
                                 ),
-                                child: Text(
-                                  v.titulo,
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      color: Colors.white,
-                                      fontSize: 10,
-                                      fontWeight: FontWeight.w500),
-                                ),
                               ),
-                            ),
-                            // Badge canal
-                            Positioned(
-                              top: 7,
-                              right: 7,
-                              child: Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 7, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: Colors.black54,
-                                  borderRadius: BorderRadius.circular(20),
-                                ),
-                                child: Text(
-                                  v.canal,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                      color: Colors.white70, fontSize: 8),
-                                ),
-                              ),
-                            ),
-                          ],
+                            ],
+                          ),
                         ),
                       ),
                     ),

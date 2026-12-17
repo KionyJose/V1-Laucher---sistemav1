@@ -5,12 +5,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
-import 'package:carousel_slider/carousel_slider.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:v1_game/Bando%20de%20Dados/MediaCatalogo.dart';
-import 'package:v1_game/Class/TecladoCtrl.dart';
 import 'package:v1_game/Class/TickerProvider.dart';
 import 'package:v1_game/Class/WebScrap.dart';
 import 'package:v1_game/Controllers/JanelaCtrl.dart';
@@ -122,7 +120,23 @@ class PrincipalCtrl with ChangeNotifier{
   List<FocusNode> focusNodeVideos = [];
   List<FocusNode> focusNodeNoticias = [];
   
-  CarouselSliderController carouselVideosCtrl = CarouselSliderController();
+  static const paginaInicialVideos = 10000;
+  int paginaSelecionadaVideos = paginaInicialVideos;
+  final _paginasVideos = PageController(
+    initialPage: paginaInicialVideos,
+    viewportFraction: 0.20,
+    keepPage: false,
+  );
+  final _paginasVideosAmpliadas = PageController(
+    initialPage: paginaInicialVideos,
+    viewportFraction: 0.27,
+    keepPage: false,
+  );
+  PageController get paginasVideos => _paginasVideosAmpliadas.hasClients
+      ? _paginasVideosAmpliadas
+      : _paginasVideos;
+  PageController controladorPaginasVideos({required bool ampliar}) =>
+      ampliar ? _paginasVideosAmpliadas : _paginasVideos;
   
   // Callback para abrir notícia no Widget
   void Function(NoticiaGame)? abrirNoticiaCallback;
@@ -160,6 +174,8 @@ class PrincipalCtrl with ChangeNotifier{
   FocusScopeNode focusScopeAbaGuias = FocusScopeNode();
   FocusScopeNode focusScopeIcones = FocusScopeNode();
   FocusScopeNode focusScopeVideos = FocusScopeNode();
+  final focusScopePlayerVideo = FocusScopeNode(debugLabel: 'Player de vídeo');
+  FocusScopeNode? _escopoAntesDosVideos;
   FocusScopeNode focusScopeCardInf = FocusScopeNode();
   FocusScopeNode focusScopeNoticias = FocusScopeNode();
   
@@ -181,14 +197,12 @@ class PrincipalCtrl with ChangeNotifier{
   // final ValueNotifier<int> selectedIndexNotifier = ValueNotifier<int>(0);
   Timer? timerLoadVideos;
   Timer? timerFundoCard;
-  Timer? timerImersaoVideos;
   Timer? timerImersao;
 
   bool cardInf = false;
   bool cardGamesGrid = false;
   bool cardGamesModerno = false;
   bool cardGamesRetro = false;
-  bool contadorVideo = false;
   bool imersao = false;
   bool imersaoVideos = false;
   bool gameIniciado = false;
@@ -214,12 +228,22 @@ class PrincipalCtrl with ChangeNotifier{
   YoutubeWebPlayback? mediaPlayback;
   YoutubeWebPlayback? bgPlayback;
   String? videoErro;
-  bool _nextVideoScheduled = false;
+  VideoYT? _videoEmReproducao;
+  double _volumeVideo = 100;
+  Timer? _ocultarIndicadorVolumeVideo;
+  int? get indicadorVolumeVideo =>
+      _ocultarIndicadorVolumeVideo == null ? null : _volumeVideo.round();
+  DateTime? _ultimoAjusteVolumeVideo;
+  VoidCallback? _removerRotaPadVideos;
 
   void _pararVideoPrincipal() {
     final playback = mediaPlayback;
     mediaPlayback = null;
+    _videoEmReproducao = null;
+    _ocultarIndicadorVolumeVideo?.cancel();
+    _ocultarIndicadorVolumeVideo = null;
     playback?.removeListener(_videoPrincipalMudou);
+    playback?.pause();
     playback?.dispose();
   }
 
@@ -237,42 +261,33 @@ class PrincipalCtrl with ChangeNotifier{
     duracaoTotal = playback.duration;
     videoCarregando = !playback.ready && playback.error == null;
     videoErro = playback.error;
-    if (playback.completed && videoAtivo && videosYT.isNotEmpty) {
-      if (!_nextVideoScheduled) {
-        _nextVideoScheduled = true;
-        scheduleMicrotask(() {
-          _nextVideoScheduled = false;
-          if (_disposed || !identical(mediaPlayback, playback) ||
-              !videoAtivo || videosYT.isEmpty) {
-            return;
-          }
-          selectedIndexVideo = (selectedIndexVideo + 1) % videosYT.length;
-          unawaited(_iniciarVideoPrincipal());
-        });
-      }
-      return;
-    }
     attTela();
   }
 
-  Future<void> _iniciarVideoPrincipal() async {
-    if (_disposed || videosYT.isEmpty || selectedIndexVideo < 0 ||
-        selectedIndexVideo >= videosYT.length) {
+  Future<void> abrirVideoPrincipal(int indice) async {
+    if (_disposed || mouseBloqueado || imersaoVideos ||
+        indice < 0 || indice >= videosYT.length) {
+      return;
+    }
+    _lembrarEscopoAntesDosVideos();
+    selectedIndexVideo = indice;
+    final video = videosYT[indice];
+    if (identical(video, _videoEmReproducao) && mediaPlayback?.error == null) {
+      focarPlayerVideo();
       return;
     }
     _pararVideoPrincipal();
-    final video = videosYT[selectedIndexVideo];
     final playback = YoutubeWebPlayback(VideoId(video.url).value);
+    _videoEmReproducao = video;
     mediaPlayback = playback;
-    if (!stateTela || gameIniciado) playback.pause();
+    playback.setVolume(_volumeVideo);
     videoAtivo = true;
     videoCarregando = true;
     videoErro = null;
-    contadorVideo = true;
     duracaoTotal = Duration.zero;
     duracaoAtual = Duration.zero;
     playback.addListener(_videoPrincipalMudou);
-    attTela();
+    focarPlayerVideo();
     await playback.initialize();
   }
 
@@ -330,6 +345,13 @@ class PrincipalCtrl with ChangeNotifier{
     _recalcularModos();
     InstalledGameLibrary.changes.addListener(_onInstalledGamesChanged);
     SlimModeConfigController.active.addListener(aplicarModoInterface);
+    _removerRotaPadVideos = ctx.read<Paad?>()?.interfaceRouter.attach(
+      (event) => _comandoVideos(MovimentoSistema.normalizaEntrada(event)),
+      acceptsCommand: () =>
+          !_disposed && !mouseBloqueado && !interfaceChanging &&
+          noticiaPopupAberta == null && _controleVideosAtivo &&
+          (ModalRoute.of(ctx)?.isCurrent ?? true),
+    );
     iniciaTela();
   }
 
@@ -398,6 +420,7 @@ class PrincipalCtrl with ChangeNotifier{
     imersao = false;
     imersaoVideos = false;
     videoAtivo = false;
+    _escopoAntesDosVideos = null;
     showBgVideo = false;
     ++_fundoCardVersao;
     attTela();
@@ -416,7 +439,6 @@ class PrincipalCtrl with ChangeNotifier{
     });
 
     timerImersao?.cancel();
-    timerImersaoVideos?.cancel();
     timerLoadVideos?.cancel();
     timerFundoCard?.cancel();
     _pararVideoPrincipal();
@@ -679,11 +701,7 @@ class PrincipalCtrl with ChangeNotifier{
     return s;
   }
 
-  bool get exibirVideos {
-    return 
-    podeMontarVideos &&
-    !imersao;
-  }
+  bool get exibirVideos => podeMontarVideos && !imersaoVideos;
 
   bool get podeMontarVideos {
     return 
@@ -706,6 +724,10 @@ class PrincipalCtrl with ChangeNotifier{
 
   iniciaTela() async {
     if(_disposed) return;
+    _pararVideoPrincipal();
+    videoAtivo = false;
+    imersaoVideos = false;
+    _escopoAntesDosVideos = null;
     _recalcularModos();
     selectedIndexIcone = 0;
     selectedIndexVideo = 0;
@@ -758,8 +780,10 @@ class PrincipalCtrl with ChangeNotifier{
       videosIndexYT = List.generate(listIconsInicial.length, (index) => []);
       selectedIndexIcone = selectedIndexIcone.clamp(0, listIconsInicial.length - 1);
       imgFundoStr = listIconsInicial.first.imgStr;
-      videosYT.clear();
-      if (!transversalMode) pesquisaVideosYT(listIconsInicial.first.nome,0);
+      videosYT = [];
+      if (!transversalMode) {
+        pesquisaVideosYT(listIconsInicial[selectedIndexIcone].nome, selectedIndexIcone);
+      }
     }
     if(listIconsInicial.isEmpty) {
       try {
@@ -788,7 +812,9 @@ class PrincipalCtrl with ChangeNotifier{
     InstalledGameLibrary.changes.removeListener(_onInstalledGamesChanged);
     SlimModeConfigController.active.removeListener(aplicarModoInterface);
     timerImersao?.cancel();
-    timerImersaoVideos?.cancel();
+    _removerRotaPadVideos?.call();
+    _paginasVideos.dispose();
+    _paginasVideosAmpliadas.dispose();
     timerLoadVideos?.cancel();
     timerFundoCard?.cancel();
     try { _pararVideoPrincipal(); } catch (_) {}
@@ -804,6 +830,7 @@ class PrincipalCtrl with ChangeNotifier{
       focusScopeMusica,
       focusScopeLoja,
       focusScopeVideos,
+      focusScopePlayerVideo,
       focusScopeCardInf,
       focusScopeNoticias,
       focusScope,
@@ -827,13 +854,32 @@ class PrincipalCtrl with ChangeNotifier{
   pesquisaVideosYT(String nomeGame, int index) async {
     if(_disposed || compactNavigation || nomeGame.isEmpty)return;
     try{
-      if(videosIndexYT[index].isEmpty) {
+      if (index < 0 || index >= videosIndexYT.length ||
+          index >= listIconsInicial.length) {
+        return;
+      }
+      final jogo = listIconsInicial[index];
+      final cache = videosIndexYT;
+      if (cache[index].isEmpty) {
         String aux = tagVideo[Random().nextInt(tagVideo.length)];
         final videos = await WebScrap.buscaVideosYT("$nomeGame $aux",nomeGame);
-        if (_disposed || compactNavigation || index >= videosIndexYT.length) return;
-        videosIndexYT[index] = videos;
+        if (_disposed || compactNavigation || index >= videosIndexYT.length ||
+            index >= listIconsInicial.length || !identical(cache, videosIndexYT) ||
+            !identical(listIconsInicial[index], jogo) || jogo.nome != nomeGame) {
+          return;
+        }
+        cache[index] = videos;
       }
-      videosYT = List.generate(videosIndexYT[index].length, (i) => videosIndexYT[index][i]);
+      if (selectedIndexIcone != index || selectedIndexAbaGuias != 0 ||
+          videoAtivo || focusScopeVideos.hasFocus) {
+        return;
+      }
+      selectedIndexVideo = 0;
+      paginaSelecionadaVideos = paginaInicialVideos;
+      videosYT = List.of(cache[index]);
+      for (final node in focusNodeVideos) {
+        node.dispose();
+      }
       focusNodeVideos = List.generate(videosYT.length, (index) => FocusNode());
       videosCarregados = true;
       attTela();
@@ -874,14 +920,6 @@ class PrincipalCtrl with ChangeNotifier{
     
   }
 
-  onFocusChangeVideos(bool hasFocus, int index){ 
-    if (_disposed || !podeMontarVideos || index < 0 || index >= videosYT.length) return;
-    if (hasFocus) {
-      selectedIndexVideo = index;
-      if (carouselVideosCtrl.ready) carouselVideosCtrl.animateToPage(index);
-      attTela();
-    }
-  }
   void onFocusChangeAbaGuias(bool hasFocus, int index, {double tamanho = 0}) {
     if (!hasFocus || _disposed || interfaceChanging || compactNavigation) {
       return;
@@ -934,7 +972,7 @@ class PrincipalCtrl with ChangeNotifier{
   carregaVideosDoGame(){
     if (compactNavigation || _disposed) return;
     selectedIndexVideo = 0;
-    videosYT.clear();
+    videosYT = [];
     videosCarregados = false;
     timerLoadVideos?.cancel();
     timerLoadVideos = Timer(const Duration(milliseconds: 350), () {
@@ -961,7 +999,7 @@ class PrincipalCtrl with ChangeNotifier{
     showNewImage = false;
     showBgVideo = false;
     selectedIndexVideo = 0;
-    videosYT.clear();
+    videosYT = [];
     videosCarregados = false;
     try { _pararVideoFundo(); } catch (_) {}
     attTela();
@@ -1028,20 +1066,6 @@ class PrincipalCtrl with ChangeNotifier{
   }
 
 
-  imersaoVideoRestart() async {
-    if(!videoAtivo) return imersaoVideos = false;
-    if(imersaoVideos){
-      imersaoVideos = false;
-      attTela();
-      await Future.delayed(const Duration(milliseconds: 10));
-    }
-    timerImersaoVideos?.cancel();
-    timerImersaoVideos = Timer(const Duration(seconds: 5), () {
-      imersaoVideos = true;
-      attTela();
-    });    
-  }
-
   onFocusChangeIcones(bool hasFocus, int index,{ double tamanho = 0}) async{
     if(_disposed || interfaceChanging || compactNavigation) return;
     final revision = interfaceRevision;
@@ -1096,7 +1120,7 @@ class PrincipalCtrl with ChangeNotifier{
         carregaVideosDoGame();
       } else {
         selectedIndexVideo = 0;
-        videosYT.clear();
+        videosYT = [];
         videosCarregados = false;
         timerLoadVideos?.cancel();
         timerLoadVideos = Timer(const Duration(milliseconds: 350), () {
@@ -1323,22 +1347,6 @@ class PrincipalCtrl with ChangeNotifier{
     }
   }
 
-  Future<void> carregaNovoVideo(int index) async {
-    if (!videoAtivo) return;
-    if (videosYT.isEmpty) {
-      _pararVideoPrincipal();
-      videoAtivo = false;
-      attTela();
-      return;
-    }
-    if (index == selectedIndexVideo) {
-      selectedIndexVideo = (index + 1) % videosYT.length;
-    }
-    if (selectedIndexVideo < 0 || selectedIndexVideo >= videosYT.length) {
-      selectedIndexVideo = 0;
-    }
-    await _iniciarVideoPrincipal();
-  }
   animaFundo(){
     ctrlAnimeBgFundo = AnimationController(
       duration: const Duration(seconds: 20),
@@ -1553,7 +1561,7 @@ class PrincipalCtrl with ChangeNotifier{
       cardInf = false;
       selectedIndexCardInfo = 0;
       _fundoCardVersao++;
-      videosYT.clear();
+      videosYT = [];
       if (updated.isEmpty) focusNodeIcones = [FocusNode()];
       attTela();
       WidgetsBinding.instance.addPostFrameCallback((_) => removedFocus.dispose());
@@ -1924,7 +1932,16 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
         Provider.of<Paad>(ctx, listen: false).click = '';
         return;
       }
-      if (event == 'START' && focusScope != focusScopeVideos) {
+      if (_controleVideosAtivo && noticiaPopupAberta == null) {
+        _comandoVideos(event);
+        final pad = ctx.read<Paad?>();
+        if (pad != null && pad.click == event) {
+          pad.click = '';
+          pad.attTela();
+        }
+        return;
+      }
+      if (event == 'START') {
         btnMais();
         return;
       }
@@ -1983,8 +2000,6 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
         movCardInf(event);}
       else if(focusScope == focusScopeNoticias && selectedIndexAbaGuias == 0){
         movNoticias(event);}
-      else if(focusScope == focusScopeVideos && selectedIndexAbaGuias == 0){
-        movVideos(event);}
       else if(focusScope == focusScopeCinema && selectedIndexAbaGuias == 1){
         movFilmes(event);}
       else if(focusScope == focusScopeMusica && selectedIndexAbaGuias == 2){
@@ -2006,85 +2021,177 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
   }
 
 
-  movVideos(String event) async {
-    try{      
-      MovimentoSistema.direcaoListView(focusScope, event);
-      // imersaoVideoRestart();
-      if(event=="CIMA" && !videoAtivo){
-        imersaoRestart();
-        if(cardGamesModerno){
-          // No modo moderno CIMA sobe para as notícias
-          focusScopeNoticias.requestFocus();
-          focusScope = focusScopeNoticias;
-          if (focusNodeNoticias.isNotEmpty) focusNodeNoticias[selectedIndexNoticia.clamp(0, focusNodeNoticias.length - 1)].requestFocus();
-          attTela();
-        } else {
-          cardGamesGrid ? focusScopeCardInf.requestFocus() : focusScopeIcones.requestFocus();
-          focusScope = cardGamesGrid ? focusScopeCardInf : focusScopeIcones;
-        }
-      }
-      if (event == "RB"){
-        // Salto tratado abaixo pelo novo player.
-      }
-      
-      // L1: Retroceder 10 segundos
-      if (event == "LB") {
-        debugPrint("L1 pressionado - videoAtivo: $videoAtivo, duracaoTotal: ${duracaoTotal.inSeconds}s, duracaoAtual: ${duracaoAtual.inSeconds}s");
-        if (videoAtivo && duracaoTotal != Duration.zero) {
-          final novaPosicao = duracaoAtual - const Duration(seconds: 10);
-          final posicaoFinal = novaPosicao.isNegative ? Duration.zero : novaPosicao;
-          try {
-            mediaPlayback?.seek(posicaoFinal);
-            duracaoAtual = posicaoFinal; // Atualiza imediatamente a posição
-            attTela(); // Força atualização da barra de progresso
-            debugPrint("✓ Retrocedeu para: ${posicaoFinal.inSeconds}s");
-          } catch (e) {
-            debugPrint("✗ Erro ao retroceder: $e");
-          }
-        }
-      }
-      
-      // R1: Avançar 10 segundos
-      if (event == "RB") {
-        debugPrint("R1 pressionado - videoAtivo: $videoAtivo, duracaoTotal: ${duracaoTotal.inSeconds}s, duracaoAtual: ${duracaoAtual.inSeconds}s");
-        if (videoAtivo && duracaoTotal != Duration.zero) {
-          final novaPosicao = duracaoAtual + const Duration(seconds: 10);
-          final posicaoFinal = novaPosicao > duracaoTotal ? duracaoTotal : novaPosicao;
-          try {
-            mediaPlayback?.seek(posicaoFinal);
-            duracaoAtual = posicaoFinal; // Atualiza imediatamente a posição
-            attTela(); // Força atualização da barra de progresso
-            debugPrint("✓ Avançou para: ${posicaoFinal.inSeconds}s");
-          } catch (e) {
-            debugPrint("✗ Erro ao avançar: $e");
-          }
-        }
-      }
-      
-      if(event=="R3") { imersaoVideos = !imersaoVideos;}
-      if(event.contains("RT-")) TecladoCtrl.aumentarVolume();
-      if(event.contains("LT-")) TecladoCtrl.diminuirVolume();
-      if (event == "START") mediaPlayback?.playOrPause();
-      if (event == "2") {
-        if (videosYT.isEmpty || selectedIndexVideo < 0 || selectedIndexVideo >= videosYT.length) return;
-        await _iniciarVideoPrincipal();
-      }
-      if (event == "3" || event == "BAIXO"){
-        imersaoVideos = false;
-        
-        // Para o vídeo imediatamente ao sair
-        try {
-          _pararVideoPrincipal();
-          debugPrint("Vídeo parado ao sair");
-        } catch (_) {}
-        
-        videoAtivo = false;
-        attTela();
-      }
-    }catch(e){
-      debugPrint("ERRO CLICK PAD VIDEOS  $e");
-    }
+  bool get _controleVideosAtivo => selectedIndexAbaGuias == 0 &&
+      (focusScope == focusScopeVideos ||
+          (videoAtivo && focusScope == focusScopePlayerVideo));
 
+  void _lembrarEscopoAntesDosVideos() {
+    if (focusScope != focusScopeVideos && focusScope != focusScopePlayerVideo) {
+      _escopoAntesDosVideos = focusScope;
+    }
+  }
+
+  void focarNavegadorVideos() {
+    _lembrarEscopoAntesDosVideos();
+    imersaoVideos = false;
+    focusScope = focusScopeVideos;
+    if (cardGamesModerno && focusNodeVideos.isNotEmpty) {
+      focusNodeVideos[selectedIndexVideo.clamp(0, focusNodeVideos.length - 1)]
+          .requestFocus();
+    } else {
+      focusScopeVideos.requestFocus();
+    }
+    attTela();
+  }
+
+  void focarPlayerVideo() {
+    if (!videoAtivo || mouseBloqueado) return;
+    focusScope = focusScopePlayerVideo;
+    focusScopePlayerVideo.requestFocus();
+    attTela();
+  }
+
+  int _indiceDaPaginaVideo(int pagina) =>
+      (pagina - paginaInicialVideos) % videosYT.length;
+
+  void paginaVideosMudou(int pagina) {
+    if (_disposed || videosYT.isEmpty || pagina == paginaSelecionadaVideos) {
+      return;
+    }
+    paginaSelecionadaVideos = pagina;
+    selectedIndexVideo = _indiceDaPaginaVideo(pagina);
+    attTela();
+  }
+
+  void _fixarPaginaVideos() {
+    if (paginasVideos.positions.length != 1 || videosYT.length < 2) return;
+    final pagina = paginasVideos.page?.round();
+    if (pagina == null) return;
+    paginasVideos.jumpToPage(pagina);
+    paginaVideosMudou(pagina);
+  }
+
+  void focoNavegadorVideosMudou(bool temFoco) {
+    if (_disposed) return;
+    if (temFoco) {
+      _lembrarEscopoAntesDosVideos();
+      focusScope = focusScopeVideos;
+      _fixarPaginaVideos();
+    } else if (!videoAtivo && focusScope == focusScopeVideos) {
+      final anterior = _escopoAntesDosVideos;
+      focusScope = anterior?.context != null ? anterior! : focusScopeIcones;
+      _escopoAntesDosVideos = null;
+    }
+    attTela();
+  }
+
+  void focoPlayerVideoMudou(bool temFoco) {
+    if (_disposed) return;
+    if (temFoco) focusScope = focusScopePlayerVideo;
+    attTela();
+  }
+
+  void mudarPaginaVideos(int direcao) {
+    if (videosYT.length < 2 || paginasVideos.positions.length != 1) return;
+    final pagina = paginasVideos.page?.round();
+    if (pagina == null || pagina + direcao < 0) return;
+    unawaited(paginasVideos.animateToPage(
+      pagina + direcao,
+      duration: const Duration(milliseconds: 300),
+      curve: Curves.easeOutCubic,
+    ));
+  }
+
+  void _sairDoNavegadorVideos() {
+    _pararVideoPrincipal();
+    videoAtivo = false;
+    imersaoVideos = false;
+    final anterior = _escopoAntesDosVideos;
+    _escopoAntesDosVideos = null;
+    focusScope = anterior?.context != null ? anterior! : focusScopeIcones;
+    final destino = focusScope;
+    attTela();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_disposed && focusScope == destino) destino.requestFocus();
+    });
+  }
+
+  void _comandoVideos(String event) {
+    if (event.isEmpty || mouseBloqueado || interfaceChanging ||
+        ModalRoute.of(ctx)?.isCurrent == false) {
+      return;
+    }
+    if (focusScope == focusScopePlayerVideo) {
+      _comandoPlayerVideo(event);
+      return;
+    }
+    switch (event) {
+      case 'ESQUERDA':
+      case 'DIREITA':
+        if (cardGamesModerno) {
+          MovimentoSistema.direcaoListView(focusScopeVideos, event);
+        } else {
+          SonsSistema.directionAtual();
+          mudarPaginaVideos(event == 'ESQUERDA' ? -1 : 1);
+        }
+      case 'CIMA':
+        videoAtivo ? focarPlayerVideo() : _sairDoNavegadorVideos();
+      case '3':
+        _sairDoNavegadorVideos();
+      case '2':
+        SonsSistema.click();
+        _fixarPaginaVideos();
+        unawaited(abrirVideoPrincipal(selectedIndexVideo));
+    }
+  }
+
+  void _comandoPlayerVideo(String event) {
+    final playback = mediaPlayback;
+    if (playback == null) return;
+    switch (event) {
+      case '2':
+      case 'START':
+        playback.wantsPlay ? playback.pause() : playback.play();
+      case '3':
+      case 'BAIXO':
+        focarNavegadorVideos();
+      case 'CIMA':
+      case 'R3':
+        imersaoVideos = !imersaoVideos;
+        attTela();
+      case 'LB':
+      case 'RB':
+        if (playback.duration > Duration.zero) {
+          playback.seek(playback.position +
+              Duration(seconds: event == 'LB' ? -10 : 10));
+        }
+      default:
+        if (!MovimentoSistema.ehGatilho(event)) return;
+        final partes = event.split('-');
+        final pressao = partes.length == 1 ? 255.0 : double.tryParse(partes[1]);
+        if (pressao == null || !pressao.isFinite || pressao < 30) return;
+        final agora = DateTime.now();
+        final ultimo = _ultimoAjusteVolumeVideo;
+        if (ultimo != null &&
+            agora.difference(ultimo) < const Duration(milliseconds: 150)) {
+          return;
+        }
+        final novoVolume = (_volumeVideo + (partes.first == 'RT' ? 5 : -5))
+            .clamp(0.0, 100.0);
+        if (novoVolume == _volumeVideo) return;
+        _ultimoAjusteVolumeVideo = agora;
+        _volumeVideo = novoVolume;
+        playback.setVolume(_volumeVideo);
+        _ocultarIndicadorVolumeVideo?.cancel();
+        _ocultarIndicadorVolumeVideo = Timer(
+          const Duration(milliseconds: 1400),
+          () {
+            _ocultarIndicadorVolumeVideo = null;
+            attTela();
+          },
+        );
+        attTela();
+    }
   }
 
   sairDaTelaMedia(String url, String texto)async {
@@ -2308,10 +2415,7 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
             ? videosYT.isNotEmpty && focusNodeVideos.isNotEmpty
             : exibirVideos;
         if(podeIr){
-          focusNodeVideos[selectedIndexVideo].requestFocus();
-          focusScopeVideos.requestFocus();
-          focusScope = focusScopeVideos;
-          attTela();
+          focarNavegadorVideos();
         }
       }
       if(event == "3"){
@@ -2350,9 +2454,7 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
           } else {
             debugPrint("Lista VIDEOS :${videosYT.length}");
             if(exibirVideos){
-              focusNodeVideos[selectedIndexVideo].requestFocus();
-              focusScopeVideos.requestFocus();
-              focusScope = focusScopeVideos;
+              focarNavegadorVideos();
             }
           }
         }
@@ -2439,10 +2541,7 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
         // desativado temporariamente
         //verificar se a opçao de ver videos esta ativa e se tem videos para mostrar
         if(event=="BAIXO" && exibirVideos){
-          debugPrint("Lista VIDEOS :${videosYT.length}");
-          focusNodeVideos[selectedIndexVideo].requestFocus();
-          focusScopeVideos.requestFocus();
-          focusScope = focusScopeVideos;
+          focarNavegadorVideos();
         }
       }
       
@@ -2503,7 +2602,28 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
   
 
   
-  keyPress(KeyEvent key) async {
+  KeyEventResult keyPress(KeyEvent key) {
+    if (key is! KeyDownEvent && key is! KeyRepeatEvent) {
+      return KeyEventResult.ignored;
+    }
+    if (_controleVideosAtivo) {
+      final event = switch (key.logicalKey) {
+        LogicalKeyboardKey.arrowUp => 'CIMA',
+        LogicalKeyboardKey.arrowDown => 'BAIXO',
+        LogicalKeyboardKey.arrowLeft => 'ESQUERDA',
+        LogicalKeyboardKey.arrowRight => 'DIREITA',
+        LogicalKeyboardKey.numpadEnter || LogicalKeyboardKey.space => '2',
+        _ => MovimentoSistema.convertKeyBoard(key.logicalKey.keyLabel),
+      };
+      if (event.isNotEmpty) {
+        if (!mouseBloqueado && noticiaPopupAberta == null &&
+            (key is! KeyRepeatEvent || event == 'ESQUERDA' ||
+                event == 'DIREITA' || event == 'LB' || event == 'RB')) {
+          _comandoVideos(event);
+        }
+        return KeyEventResult.handled;
+      }
+    }
     final abrirMais = key.character == '+' ||
         key.logicalKey == LogicalKeyboardKey.numpadAdd ||
         (key.logicalKey == LogicalKeyboardKey.equal &&
@@ -2513,13 +2633,11 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
           noticiaPopupAberta == null) {
         btnMais();
       }
-      return;
+      return KeyEventResult.handled;
     }
-    if (key is KeyDownEvent || key is KeyRepeatEvent) {
-      debugPrint("Teclado Press: ${key.logicalKey.debugName}");
-      String event = MovimentoSistema.convertKeyBoard(key.logicalKey.keyLabel);
-      escutaPad(event);
-    }
+    final event = MovimentoSistema.convertKeyBoard(key.logicalKey.keyLabel);
+    escutaPad(event);
+    return KeyEventResult.ignored;
   }
 
   

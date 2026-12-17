@@ -196,13 +196,13 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
     return Scaffold(
       backgroundColor: Colors.black,
       floatingActionButton: floatBtns(),
-      body: Stack(children: [KeyboardListener( // Escuta teclado Press;
+      body: Stack(children: [Focus(
             includeSemantics: false,
             focusNode: ctrl.keyboradEscutaNode,//ctrl.focoPrincipal,
             autofocus: false,
-            onKeyEvent: (KeyEvent event) => ctrl.keyPress(event),
+            onKeyEvent: (_, event) => ctrl.keyPress(event),
             child: escutaPadWid(ctrl)
-          ), const LauncherWindowControls()]),
+          ), if (!ctrl.imersaoVideos) const LauncherWindowControls()]),
     );
   }
   escutaPadWid(PrincipalCtrl ctrl){
@@ -227,7 +227,7 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
     );
   }
 
-  body(PrincipalCtrl ctrl){
+  Widget body(PrincipalCtrl ctrl) {
     final gridJogos = ctrl.cardGamesGrid && ctrl.selectedIndexAbaGuias == 0;
     final desfocarFundo = gridJogos ||
         ctrl.focusScope == ctrl.focusScopeCinema ||
@@ -235,39 +235,68 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
         ctrl.focusScope == ctrl.focusScopeLoja;
     return Stack(
       children: [
-      backGroundAnimado(ctrl), // Fundo animado
-      if (!ctrl.transversalMode && !gridJogos) cabeca(ctrl),
-      desfoqueTela(desfocarFundo),
-      if (gridJogos) cabeca(ctrl),
-      if (ctrl.telaIniciada) bodyPageView(ctrl),// Ícones horizontais
-      abaGuias(ctrl),
-      escurecerTela(ctrl),// Escurecer tela
-      if (ctrl.videoAtivo)
-      videoAtivo(ctrl),// Player de vídeo
-      // if (ctrl.videosYT.isNotEmpty && ctrl.telaIniciada && ctrl.videosCarregados && ctrl.selectedIndexAbaGuias == 0 && !ctrl.cardGamesGrid)
-      if(ctrl.podeMontarVideos)
-      VideoSliders(visible: ctrl.exibirVideos, child: ListVideosWidget(ctrl: ctrl, cardVideo: cardVideo)),// Lista de vídeos
-    ],
+        ExcludeFocus(
+          excluding: ctrl.videoAtivo && !ctrl.cardGamesModerno,
+          child: Stack(
+            children: [
+              backGroundAnimado(ctrl),
+              if (!ctrl.transversalMode && !gridJogos) cabeca(ctrl),
+              desfoqueTela(desfocarFundo),
+              if (gridJogos) cabeca(ctrl),
+              if (ctrl.telaIniciada) bodyPageView(ctrl),
+              abaGuias(ctrl),
+            ],
+          ),
+        ),
+        escurecerTela(ctrl),
+        FocusScope(
+          node: ctrl.focusScopePlayerVideo,
+          skipTraversal: !ctrl.videoAtivo,
+          onFocusChange: ctrl.focoPlayerVideoMudou,
+          child: IgnorePointer(
+            ignoring: !ctrl.videoAtivo,
+            child: AnimatedSwitcher(
+              duration: const Duration(seconds: 1),
+              switchInCurve: Curves.easeInOut,
+              switchOutCurve: Curves.easeInOut,
+              child: ctrl.videoAtivo
+                  ? videoAtivo(ctrl)
+                  : const SizedBox.shrink(),
+            ),
+          ),
+        ),
+        if (ctrl.podeMontarVideos)
+          VideoSliders(child: ListVideosWidget(ctrl: ctrl)),
+      ],
     );
-  } 
+  }
   cabeca(PrincipalCtrl ctrl){
     if(ctrl.listIconsInicial.isEmpty) return Container(); 
     return TituloGames(nome: ctrlOff.listIconsInicial[ctrlOff.selectedIndexIcone].nome,imerso: ctrlOff.imersao);
   }
   
   Widget escurecerTela(PrincipalCtrl ctrl) {
+    final margem = ctrl.cardGamesModerno && !ctrl.imersaoVideos
+        ? MediaQuery.sizeOf(context).height * BodyIconesJogosModerno.fracaoVideos
+        : 0.0;
     return IgnorePointer(
       ignoring: !ctrl.videoAtivo,
       child: AnimatedOpacity(
         opacity: ctrl.videoAtivo ? 1.0 : 0.0,
-        duration: ctrl.videoAtivo ? const Duration(seconds: 1) : Duration.zero,
+        duration: const Duration(seconds: 1),
+        curve: Curves.easeInOut,
         child: Transform.scale(
-          scale: ctrl.scaleAnimation.value,
-          child: Container(
-            width: double.maxFinite,
-            height: double.maxFinite,
+          scale: ctrl.cardGamesModerno ? 1 : ctrl.scaleAnimation.value,
+          child: AnimatedContainer(
+            duration: const Duration(seconds: 1),
+            curve: Curves.easeInOut,
+            margin: EdgeInsets.only(bottom: margem),
+            width: double.infinity,
+            height: double.infinity,
             decoration: BoxDecoration(
-              color: Colors.black.withOpacity(0.9),
+              color: ctrl.imersaoVideos
+                  ? Colors.black
+                  : Colors.black.withOpacity(0.9),
               borderRadius: BorderRadius.circular(50),
             ),
           ),
@@ -361,44 +390,46 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
 
 
 
-  videoAtivo(PrincipalCtrl ctrl){
-    // Verifica se há vídeos disponíveis e se o índice é válido
-    if (ctrl.videosYT.isEmpty || 
-        ctrl.selectedIndexVideo < 0 || 
-        ctrl.selectedIndexVideo >= ctrl.videosYT.length) {
-      return const SizedBox.shrink();
-    }
-
-    double height = MediaQuery.of(context).size.height;
+  Widget videoAtivo(PrincipalCtrl ctrl) {
+    final playback = ctrl.mediaPlayback;
+    if (playback == null) return const SizedBox.shrink();
+    final tela = MediaQuery.sizeOf(context);
+    final telaCheia = ctrl.imersaoVideos;
+    final altura = tela.height * 0.70;
+    final volume = ctrl.indicadorVolumeVideo;
+    const duracaoExpansao = Duration(seconds: 3);
     return Align(
       alignment: Alignment.center,
-      child: AnimatedContainer(
-        curve: Curves.easeInOut,
-        duration: const Duration(seconds: 3),
-        margin: ctrl.imersaoVideos ? const EdgeInsets.all(10) : const EdgeInsets.only(bottom: 80),
-        height: ctrl.imersaoVideos ? height : height * 0.70,
-        width:  ctrl.imersaoVideos ? MediaQuery.of(context).size.width * 0.935 : height * 0.70 * 1.74, // Aspect ratio 16:9
-        child: Stack(
-          children: [
-            ClipRRect(
-              borderRadius: BorderRadius.circular(50),
-              child: ctrl.mediaPlayback == null
-                  ? const SizedBox.expand()
-                  : YoutubeWebVideo(
-                      key: ObjectKey(ctrl.mediaPlayback),
-                      playback: ctrl.mediaPlayback!,
-                    ),
-            ),
-            if (ctrl.videoErro != null)
-              Center(child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(ctrl.videoErro!, textAlign: TextAlign.center),
-              )),
-            // Loading bonito do vídeo
-            if(ctrl.videoCarregando)
-              ClipRRect(
-                borderRadius: BorderRadius.circular(50),
-                child: Container(
+      child: GestureDetector(
+        onTap: ctrl.focarPlayerVideo,
+        child: AnimatedContainer(
+          curve: Curves.easeInOut,
+          duration: duracaoExpansao,
+          margin: telaCheia
+              ? const EdgeInsets.all(10)
+              : const EdgeInsets.only(bottom: 80),
+          height: telaCheia ? tela.height : altura,
+          width: telaCheia ? tela.width * 0.935 : altura * 1.74,
+          clipBehavior: Clip.antiAlias,
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(50),
+          ),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              YoutubeWebVideo(
+                key: ObjectKey(playback),
+                playback: playback,
+              ),
+              if (ctrl.videoErro case final erro?)
+                Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(erro, textAlign: TextAlign.center),
+                  ),
+                ),
+              if (ctrl.videoCarregando)
+                DecoratedBox(
                   decoration: BoxDecoration(
                     gradient: LinearGradient(
                       begin: Alignment.topLeft,
@@ -411,31 +442,76 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
                   ),
                   child: Center(
                     child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
+                      mainAxisSize: MainAxisSize.min,
                       children: [
-                        // Animação de loading circular com efeito de pulse
                         _LoadingCircular(),
                         const SizedBox(height: 30),
-                        // Texto animado
                         _LoadingTexto(),
                         const SizedBox(height: 15),
-                        // Pontos animados
                         _LoadingPontos(),
                       ],
                     ),
                   ),
                 ),
+              if (ctrl.duracaoTotal > Duration.zero)
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: AnimatedContainer(
+                    duration: duracaoExpansao,
+                    curve: Curves.easeInOut,
+                    margin: EdgeInsets.only(bottom: telaCheia ? 5 : 40),
+                    height: tela.height * 0.015,
+                    child: BarraProgressoYT(
+                      duracaoTotal: ctrl.duracaoTotal,
+                      duracaoInicial: ctrl.duracaoAtual,
+                    ),
+                  ),
+                ),
+              Positioned(
+                top: 24,
+                right: 24,
+                child: IgnorePointer(
+                  child: AnimatedSwitcher(
+                    duration: const Duration(milliseconds: 180),
+                    reverseDuration: const Duration(milliseconds: 280),
+                    switchInCurve: Curves.easeOut,
+                    switchOutCurve: Curves.easeIn,
+                    child: volume == null
+                        ? const SizedBox.shrink()
+                        : Semantics(
+                            label: 'Volume',
+                            value: '$volume%',
+                            excludeSemantics: true,
+                            child: Container(
+                              width: 58,
+                              height: 58,
+                              padding: const EdgeInsets.all(8),
+                              alignment: Alignment.center,
+                              decoration: const BoxDecoration(
+                                color: Colors.white,
+                                shape: BoxShape.circle,
+                                boxShadow: [
+                                  BoxShadow(color: Colors.black38, blurRadius: 12),
+                                ],
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  '$volume',
+                                  style: const TextStyle(
+                                    color: Color(0xFF08743E),
+                                    fontSize: 26,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                  ),
+                ),
               ),
-            if(ctrl.duracaoTotal != Duration.zero)
-              Align(
-                alignment: Alignment.bottomCenter ,
-                child: AnimatedContainer(
-                  margin: EdgeInsets.only(bottom: ctrl.imersaoVideos ? 5  : 40),
-                  duration: const Duration(seconds: 3),
-                  height: MediaQuery.of(context).size.height * 0.015,
-                  child: BarraProgressoYT(duracaoTotal: ctrl.duracaoTotal, duracaoInicial: ctrl.duracaoAtual)),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
     );
@@ -537,39 +613,6 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
   
 
   
-
-  Widget cardVideo(PrincipalCtrl ctrl, int i){
-    if(i < 0 || i >= ctrl.videosYT.length || i >= ctrl.focusNodeVideos.length) return Container();
-    return Focus(
-      focusNode: ctrl.focusNodeVideos[i],
-      onFocusChange: (hasFocus) => ctrl.onFocusChangeVideos(hasFocus, i),              
-      child: Container(
-        margin: const EdgeInsets.symmetric(horizontal: 16),
-        width: MediaQuery.of(context).size.width,
-        // margin: const EdgeInsets.symmetric(horizontal: 5.0),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(25),
-          color: Colors.white12,
-          image: DecorationImage(
-            opacity: 0.9,
-            image: NetworkImage(ctrl.videosYT[i].capaG),
-            fit: BoxFit.cover,
-          ),
-          border: ctrl.selectedIndexVideo == i && ctrl.focusScopeVideos.hasFocus ? Border.all(
-            color: Colors.blueAccent, // Cor da borda
-            width: 3,                // Espessura da borda
-          ) : null,
-        ),
-        child: const Center(
-          child: Icon(
-            Icons.play_circle_fill,
-            size: 60.0,
-            color: Colors.white70,
-          ),
-        ),
-      ),
-    );
-  }
 
   cardAnimado(PrincipalCtrl ctrl,int index,{double tamanho = 0}){
     return MouseRegion(
