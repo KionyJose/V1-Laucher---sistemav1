@@ -171,6 +171,7 @@ class PrincipalCtrl with ChangeNotifier{
   int selectedIndexVideo = 0;
   int selectedIndexCinema = 0;
   int selectedIndexAbaGuias = 0;
+  int _revisaoAba = 0;
   int selectedIndexMusica = 0;
   int selectedIndexLoja = 0;
   int selectedIndexNoticia = 0;
@@ -881,25 +882,40 @@ class PrincipalCtrl with ChangeNotifier{
       attTela();
     }
   }
-  onFocusChangeAbaGuias(bool hasFocus, int index,{ double tamanho = 0}){
-    if(_disposed || interfaceChanging || compactNavigation) return;
-    if (!hasFocus ) return;
-    selectedIndexAbaGuias = index;    
-    if (bodyCtrl.hasClients) {
-      bodyCtrl.animateToPage(index,
-          duration: const Duration(milliseconds: 500), curve: Curves.decelerate);
+  void onFocusChangeAbaGuias(bool hasFocus, int index, {double tamanho = 0}) {
+    if (!hasFocus || _disposed || interfaceChanging || compactNavigation) {
+      return;
     }
+    unawaited(_selecionarAbaGuias(index));
+    if (!scrolListAbaGuias.hasClients) return;
+    final posicao = scrolListAbaGuias.position;
+    if (!posicao.hasContentDimensions) return;
+    final alvo = (index * tamanho)
+        .clamp(posicao.minScrollExtent, posicao.maxScrollExtent);
+    if (alvo == posicao.pixels) return;
+    unawaited(posicao.animateTo(alvo,
+        duration: const Duration(milliseconds: 700), curve: Curves.decelerate));
+  }
+
+  Future<void> _selecionarAbaGuias(int index) async {
+    if (index == selectedIndexAbaGuias) return;
+    final revisaoAba = ++_revisaoAba;
+    final revisaoInterface = interfaceRevision;
+    selectedIndexAbaGuias = index;
+    if (index == 1) focusScope = focusScopeCinema;
     attTela();
-    // Movimenta Scrol para onde esta selecionado Icone
-      try {
-        if (scrolListAbaGuias.hasClients) {
-          scrolListAbaGuias.animateTo(
-            index * tamanho, // Multiplica pelo tamanho do item
-            duration: const Duration(milliseconds: 700),
-            curve: Curves.decelerate,
-          );
-        }
-      } catch (_) {}
+
+    if (!bodyCtrl.hasClients) return;
+    await bodyCtrl.animateToPage(index,
+        duration: const Duration(milliseconds: 500), curve: Curves.decelerate);
+
+    // O PageView monta a aba de destino durante a animação.
+    if (index == 1 &&
+        revisaoAba == _revisaoAba &&
+        revisaoInterface == interfaceRevision &&
+        focusScopeCinema.context != null) {
+      restaurarFocoCinema();
+    }
   }
 
   imersaoRestart() async {
@@ -2115,37 +2131,32 @@ if (-not [WindowsPower]::SetSuspendState($false, $false, $false)) { exit 1 }
       }
   }
 
-  movAbaGuias(String event) async {
-    if(gameIniciado) return;
-    if(event!="LB" && event!="RB") return;
-    final destino = event == "LB"
-        ? (selectedIndexAbaGuias - 1).clamp(0, listAbaGuias.length - 1)
-        : (selectedIndexAbaGuias + 1).clamp(0, listAbaGuias.length - 1);
-    if(destino == selectedIndexAbaGuias) return;
-    selectedIndexAbaGuias = destino.toInt();
-    focusNodeAbaGuias[selectedIndexAbaGuias].requestFocus();
-    if(selectedIndexAbaGuias == 0){
+  void movAbaGuias(String event) {
+    if (event != 'LB' && event != 'RB') return;
+    final passo = event == 'LB' ? -1 : 1;
+    selecionarAbaGuias(
+        (selectedIndexAbaGuias + passo).clamp(0, listAbaGuias.length - 1));
+  }
+
+  void selecionarAbaGuias(int destino) {
+    if (_disposed || emPrevia || mouseBloqueado || interfaceChanging || videoAtivo ||
+        destino == selectedIndexAbaGuias) {
+      return;
+    }
+    focusNodeAbaGuias[destino].requestFocus();
+    if(destino == 0){
       focusScope = cardGamesGrid && cardInf ? focusScopeCardInf : focusScopeIcones;
       cardGamesGrid && cardInf ? focusNodeCardInf[selectedIndexCardInfo].requestFocus() : focusNodeIcones[selectedIndexIcone].requestFocus();
     }
-    if(selectedIndexAbaGuias == 1){
-      focusScope = focusScopeCinema;
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!_disposed && stateTela && selectedIndexAbaGuias == 1) {
-          restaurarFocoCinema();
-        }
-      });
-    }
-    if(selectedIndexAbaGuias == 2){
+    if(destino == 2){
       focusScope = focusScopeMusica;
       if(focusNodeMusica.isNotEmpty) focusNodeMusica[selectedIndexMusica].requestFocus();
     }
-    if(selectedIndexAbaGuias == 3){
+    if(destino == 3){
       focusScope = focusScopeLoja;
       if(focusNodeLoja.isNotEmpty) focusNodeLoja[selectedIndexLoja].requestFocus();
     }
-    if(bodyCtrl.hasClients) bodyCtrl.animateToPage(selectedIndexAbaGuias, duration: const Duration(milliseconds: 500), curve: Curves.decelerate);
-    attTela();
+    unawaited(_selecionarAbaGuias(destino));
   }
 
   movCardGrid(String event) async {    

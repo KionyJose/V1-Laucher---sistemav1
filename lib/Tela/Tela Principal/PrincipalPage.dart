@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:ui';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../Interface/launcher_horizontal_list.dart';
 import '../../Interface/contained_focus_policy.dart';
 import 'package:v1_game/Class/Paad.dart';
 import 'package:v1_game/Tela/Tela%20Principal/PrincipalCtrl.dart';
@@ -57,6 +56,8 @@ class PrincipalPage extends StatefulWidget {
 class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
 
   late PrincipalCtrl ctrlOff;
+  // Preserva a WebView quando o fundo de Jogos muda de posição na árvore.
+  final GlobalKey _videoFundoKey = GlobalKey();
   bool naTela = false;
   bool _maximizeInicialAgendado = false;
   
@@ -240,7 +241,7 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
       if (gridJogos) cabeca(ctrl),
       if (ctrl.telaIniciada) bodyPageView(ctrl),// Ícones horizontais
       abaGuias(ctrl),
-      escurecerTela(ctrl),// Escurecer tela      
+      escurecerTela(ctrl),// Escurecer tela
       if (ctrl.videoAtivo)
       videoAtivo(ctrl),// Player de vídeo
       // if (ctrl.videosYT.isNotEmpty && ctrl.telaIniciada && ctrl.videosCarregados && ctrl.selectedIndexAbaGuias == 0 && !ctrl.cardGamesGrid)
@@ -254,18 +255,21 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
     return TituloGames(nome: ctrlOff.listIconsInicial[ctrlOff.selectedIndexIcone].nome,imerso: ctrlOff.imersao);
   }
   
-  escurecerTela(PrincipalCtrl ctrl){
-    return  AnimatedOpacity( // Anima A Opacidade.
-      opacity: ctrl.videoAtivo ? 1.0 : 0.0,
-      duration: !ctrl.videoAtivo ?  const Duration(microseconds: 0) :  const Duration(seconds: 1),
-      child: Transform.scale(
-        scale: ctrl.scaleAnimation.value,
-        child: Container(
-          width: double.maxFinite,
-          height: double.maxFinite,
-          decoration: BoxDecoration(
-            color: Colors.black.withOpacity(0.9),
-            borderRadius: BorderRadius.circular(50),
+  Widget escurecerTela(PrincipalCtrl ctrl) {
+    return IgnorePointer(
+      ignoring: !ctrl.videoAtivo,
+      child: AnimatedOpacity(
+        opacity: ctrl.videoAtivo ? 1.0 : 0.0,
+        duration: ctrl.videoAtivo ? const Duration(seconds: 1) : Duration.zero,
+        child: Transform.scale(
+          scale: ctrl.scaleAnimation.value,
+          child: Container(
+            width: double.maxFinite,
+            height: double.maxFinite,
+            decoration: BoxDecoration(
+              color: Colors.black.withOpacity(0.9),
+              borderRadius: BorderRadius.circular(50),
+            ),
           ),
         ),
       ),
@@ -287,64 +291,60 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
 
   
 
-  abaGuias(PrincipalCtrl ctrl){
-    double tamanhoBloco = 80;
-    double telaWidth = MediaQuery.of(context).size.width;
+  Widget abaGuias(PrincipalCtrl ctrl) {
+    const esquerda = 36.0;
+    const margem = 13.0;
+    const larguraNormal = 54.0;
+    const larguraSelecionada = 162.0;
+    const tamanhoBloco = larguraNormal + margem * 2;
+    final larguraAbas = tamanhoBloco * (ctrl.listAbaGuias.length - 1) +
+        larguraSelecionada + margem * 2;
+    final largura = (MediaQuery.sizeOf(context).width - esquerda)
+        .clamp(0.0, larguraAbas);
     return Positioned(
-      left: -telaWidth + 16, // Ajuste este valor para mover para a esquerda
+      left: esquerda,
       top: -5,
       child: SizedBox(
-        height: telaWidth/4,
-        width: (telaWidth * 2) + tamanhoBloco * 1.5,
+        height: 88,
+        width: largura,
         child: FocusScope(
           node: ctrl.focusScopeAbaGuias,
-          child: LauncherHorizontalList(
+          child: SingleChildScrollView(
             controller: ctrl.scrolListAbaGuias,
-            itemCount: ctrl.listAbaGuias.length,
-            itemSize: tamanhoBloco, // Tamanho horizontal
-            itemBuilder: (context, i) {
-              bool isFoco = ctrl.selectedIndexAbaGuias == i;
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.end,
-                children: [
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                for (var i = 0; i < ctrl.listAbaGuias.length; i++)
                   AnimatedContainer(
-                    decoration: isFoco ? BoxDecoration(
-                      borderRadius: BorderRadius.circular(40),
-                      color: Colors.black87,
-                    ) : const BoxDecoration(),
-                    margin: const EdgeInsets.symmetric(vertical: 20,horizontal: 13) ,
-                    width:  isFoco ? (tamanhoBloco - 26) * 3 : (tamanhoBloco -26 ),  // Largura do item base
+                    decoration: ctrl.selectedIndexAbaGuias == i
+                        ? BoxDecoration(
+                            borderRadius: BorderRadius.circular(40),
+                            color: Colors.black87,
+                          )
+                        : const BoxDecoration(),
+                    margin: const EdgeInsets.symmetric(horizontal: margem),
+                    width: ctrl.selectedIndexAbaGuias == i
+                        ? larguraSelecionada
+                        : larguraNormal,
                     duration: const Duration(milliseconds: 150),
                     child: Focus(
                       focusNode: ctrl.focusNodeAbaGuias[i],
-                      onFocusChange: (hasFocus) => ctrl.onFocusChangeAbaGuias(hasFocus, i, tamanho: tamanhoBloco),
-                      child:  btnAba(ctrl.listAbaGuias[i],isFoco),
+                      onFocusChange: (hasFocus) => ctrl.onFocusChangeAbaGuias(
+                          hasFocus, i, tamanho: tamanhoBloco),
+                      child: btnAba(ctrl.listAbaGuias[i],
+                          ctrl.selectedIndexAbaGuias == i,
+                          () => ctrl.selecionarAbaGuias(i)),
                     ),
                   ),
-                ],
-              );
-            },
+              ],
+            ),
           ),
         ),
       ),
     );
-    // return Container(
-    //   color: Colors.black38,
-    //   margin: EdgeInsets.only(top: 10,left: 50),
-    //   child: Row(
-    //     mainAxisAlignment: MainAxisAlignment.start,
-    //     crossAxisAlignment: CrossAxisAlignment.end,
-    //     children: [
-    //       btnAba("Jogos",true),
-    //       btnAba("Filmes",false),
-    //       // btnAba("Series",false),
-    //     ],
-    //   ),
-    // );
   }
 
-  btnAba(String txt,bool foco){
+  btnAba(String txt, bool foco, VoidCallback onPressed){
     const sombra = Shadow(color: Colors.black,blurRadius: 4);
     List<Shadow> sombras = [sombra,sombra,sombra];
     final stilo = TextStyle(color: Colors.white,shadows: sombras,fontSize: foco ? 25 : 15);
@@ -352,7 +352,7 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
       elevation: 0,
       // color: Colors.transparent,
       padding: EdgeInsets.zero,
-      onPressed: (){},
+      onPressed: onPressed,
       child: FittedBox(child: Text(txt,style: stilo,)),
     );
   }
@@ -467,6 +467,8 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
                   );
     if (ctrl.emPrevia) return jogosPage;
     return FocusTraversalGroup(
+      // A troca do fundo e a remoção dos vídeos alteram os filhos da pilha.
+      key: const ValueKey('abas-principais'),
       policy: ContainedFocusPolicy(),
       child: PageView(
         controller: ctrl.bodyCtrl,
@@ -666,6 +668,7 @@ class _PrincipalPageState extends State<PrincipalPage> with WindowListener {
 
   Widget backGroundAnimado(PrincipalCtrl ctrl) {
     final video = AnimatedOpacity(
+      key: _videoFundoKey,
       opacity: ctrl.showBgVideo ? 1.0 : .01,
       duration: const Duration(seconds: 1),
       child: SizedBox.expand(

@@ -1369,14 +1369,16 @@ class BodyCinemaState extends State<BodyCinema> {
                     ),
                   ]),
                   const SizedBox(height: 16),
-                  ConstrainedBox(
-                    constraints: const BoxConstraints(maxWidth: 680),
-                    child: Text(
-                      destaque.sinopse,
-                      maxLines: 3,
-                      overflow: TextOverflow.ellipsis,
-                      style:
-                          Cine.corpo(14.5).copyWith(shadows: Cine.sombraTexto),
+                  Flexible(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: Text(
+                        destaque.sinopse,
+                        maxLines: 3,
+                        overflow: TextOverflow.ellipsis,
+                        style: Cine.corpo(14.5)
+                            .copyWith(shadows: Cine.sombraTexto),
+                      ),
                     ),
                   ),
                 ],
